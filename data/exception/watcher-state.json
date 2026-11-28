@@ -2,12 +2,12 @@
  "version": 1,
  "startedAt": 1795698969381,
  "lastBarTs": {
-  "15m": 1795886100,
-  "1m": 1795887360
+  "15m": 1795887000,
+  "1m": 1795888260
  },
  "lastFire": {},
  "pendingForward": [],
- "lastPollAt": 1795887433448,
+ "lastPollAt": 1795888327506,
  "channels": {
   "telegram": {
    "lastSentAt": 0
@@ -22,7 +22,7 @@
  "counters": {
   "alerts": 0,
   "forwards": 0,
-  "polls": 633,
+  "polls": 636,
   "fetchErrors": 0
  }
 }
