@@ -26,6 +26,8 @@ v3.1 (30/11/2026): Vercel production đóng băng — file lịch vẫn được
       từ 28/11 13:22 (commit 2e8f3ea); nhánh data vẫn deploy Preview mỗi 15'.
       Web vì vậy phục vụ bản lịch cũ 28/11. Commit này chỉ thêm ghi chú để
       kiểm tra trigger deploy của main (không đổi logic).
+      15:00 30/11: đã ngắt + nối lại GitHub trên Vercel (deploy hook cũ bị xóa
+      theo); commit này kiểm tra trigger sau khi nối lại.
 
 Lưu ý: trang TE ẩn danh trả giờ UTC → file ghi timezone "UTC";
 app tự quy đổi sang giờ Việt Nam (UTC+7) khi hiển thị/phân tích.
