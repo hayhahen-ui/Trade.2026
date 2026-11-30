@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="UTF-8"?><rss xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:content="http://purl.org/rss/1.0/modules/content/" xmlns:atom="http://www.w3.org/2005/Atom" version="2.0" xmlns:media="http://search.yahoo.com/mrss/">
+    <channel>
+        <title><![CDATA[Bloomberg Markets]]></title>
+        <description><![CDATA[Bloomberg Markets]]></description>
+        <link>http://bloomberg.com/markets/</link>
+        <image>
+            <url>http://www.bloomberg.com/feeds/static/images/bloomberg_logo_blue.png</url>
+            <title>Bloomberg Markets</title>
+            <link>http://bloomberg.com/markets/</link>
+        </image>
+        <generator>RSS for Node</generator>
+        <lastBuildDate>Mon, 30 Nov 2026 03:37:17 GMT</lastBuildDate>
+        <atom:link href="https://www.bloomberg.com/feeds/markets/news.rss" rel="self" type="application/rss+xml"/>
+        <copyright><![CDATA[Copyright 2026 BLOOMBERG L.P. ALL RIGHTS RESERVED]]></copyright>
+        <language><![CDATA[en]]></language>
+        <item>
+            <title><![CDATA[Sumitomo Mitsui DS’s Kunibe Looks to Add French Bonds After Exit]]></title>
+            <description><![CDATA[Sumitomo Mitsui DS Asset Management’s Shinji Kunibe is looking to add French government bonds through the year-end, reversing a move to exit the debt earlier as he turns more constructive on the market.]]></description>
+            <link>https://www.bloomberg.com/news/articles/2026-11-30/sumitomo-mitsui-ds-s-kunibe-looks-to-add-french-bonds-after-exit</link>
+            <guid isPermaLink="false">TPAMJ5KJH6V400</guid>
+            <dc:creator><![CDATA[John Cheng]]></dc:creator>
+            <pubDate>Mon, 30 Nov 2026 03:21:06 GMT</pubDate>
+        </item>
+<item>
+            <title><![CDATA[Blackstone Said to Near ShyaHsin Sale to CPE at $1 Billion Value]]></title>
+            <description><![CDATA[Asian private equity firm CPE is nearing a deal to buy Blackstone Inc.-backed ShyaHsin Packaging, according to people familiar with the situation.]]></description>
+            <link>https://www.bloomberg.com/news/articles/2026-11-30/blackstone-said-to-near-shyahsin-sale-to-cpe-at-1-billion-value</link>
+            <guid isPermaLink="false">TOSAXTKK3NY800</guid>
+            <dc:creator><![CDATA[Dong Cao and Manuel Baigorri]]></dc:creator>
+            <pubDate>Mon, 30 Nov 2026 03:10:12 GMT</pubDate>
+        </item>
+<item>
+            <title><![CDATA[Gold Edges Higher as Risk Appetite Recovers Before US Jobs Data]]></title>
+            <description><![CDATA[Gold edged higher as a revival in risk sentiment eased liquidity pressures ahead of a slate of US jobs data that will shape interest rate expectations.]]></description>
+            <link>https://www.bloomberg.com/news/articles/2026-11-29/gold-advances-as-risk-appetite-recovers-ahead-of-us-jobs-data</link>
+            <guid isPermaLink="false">TPAC35T9NJLV00</guid>
+            <dc:creator><![CDATA[Yihui Xie]]></dc:creator>
+            <pubDate>Sun, 29 Nov 2026 23:58:25 GMT</pubDate>
+        </item>
+<item>
+            <title><![CDATA[Asian Stocks, Nasdaq Futures Rise as AI Rebounds: Markets Wrap]]></title>
+            <description><![CDATA[Asian stocks climbed alongside US equity-index futures as the rebound in the artificial intelligence trade gathered momentum, helping global equities build on their best week in three years.]]></description>
+            <link>https://www.bloomberg.com/news/articles/2026-11-29/stock-market-today-dow-s-p-live-updates</link>
+            <guid isPermaLink="false">TPA6OHKGZAJF00</guid>
+            <dc:creator><![CDATA[Anand Krishnamoorthy]]></dc:creator>
+            <pubDate>Sun, 29 Nov 2026 22:03:00 GMT</pubDate>
+        </item>
+
+    </channel>
+</rss>

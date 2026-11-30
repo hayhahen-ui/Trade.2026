@@ -1,2 +1,8 @@
 # Run record cua skill auto run 5 phut (chi luu tren Actions artifact, khong commit)
 skill-run-*.json
+
+# News Fusion Agent — file runtime do cron ghi tren tram (khong commit)
+data/news-feed.jsonl
+data/news-triage.jsonl
+data/news-triage-meta.jsonl
+data/news-state.json
