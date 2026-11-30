@@ -1,0 +1,2 @@
+{"kind":"alert","ts":1795999500000,"alertId":"fix-alert-1","coin":"BTC","coins":[{"coin":"BTC","pct":-1.44}],"direction":"DOWN","pct":-1.44,"trigger":"multi-coin"}
+{"kind":"alert","ts":1795989600000,"alertId":"fix-alert-old","coin":"ETH","coins":[{"coin":"ETH","pct":-1.31}],"direction":"DOWN","pct":-1.31,"trigger":"multi-coin"}

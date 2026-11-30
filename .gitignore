@@ -6,3 +6,10 @@ data/news-feed.jsonl
 data/news-triage.jsonl
 data/news-triage-meta.jsonl
 data/news-state.json
+
+# News Fusion Agent / Wave 2 — synthesis + fusion shadow (runtime)
+data/news-assessment.jsonl
+data/news-assessment-meta.jsonl
+data/news2-state.json
+data/exception-news.jsonl
+data/drift-2h.json
