@@ -21,6 +21,12 @@ v3.0 (23/11/2026): TE đổi trang lịch sang render bằng JavaScript từ 12/
       proxy nội bộ: HTTP_PROXY/HTTPS_PROXY trỏ tới forward proxy (Chrome tự
       đọc biến môi trường); trên GitHub Actions chạy trực tiếp, không cần proxy.
 
+v3.1 (30/11/2026): Vercel production đóng băng — file lịch vẫn được push lên
+      main đều đặn (cron 6h) nhưng Vercel không tạo deployment mới cho main
+      từ 28/11 13:22 (commit 2e8f3ea); nhánh data vẫn deploy Preview mỗi 15'.
+      Web vì vậy phục vụ bản lịch cũ 28/11. Commit này chỉ thêm ghi chú để
+      kiểm tra trigger deploy của main (không đổi logic).
+
 Lưu ý: trang TE ẩn danh trả giờ UTC → file ghi timezone "UTC";
 app tự quy đổi sang giờ Việt Nam (UTC+7) khi hiển thị/phân tích.
 """
