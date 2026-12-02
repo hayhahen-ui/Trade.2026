@@ -69,6 +69,55 @@ function minutesAgo(iso, nowMs) {
   return Math.max(0, Math.round((nowMs - t) / 60000));
 }
 
+/* B-18: đánh giá heartbeat theo từng tram (pure, cho test).
+ * Trả về { station, heartbeat_age_min, watcher, watcher_age_min, watcher_last_poll_min }.
+ * - station chỉ dựa trên 2 hàng collector-247 + flow-247: cả 2 tươi (< 20')
+ *   → OK; cả 2 đều mất → UNKNOWN; còn lại (1 cũ hoặc 1 mất) → STALE.
+ * - watcher báo RIÊNG, không đổi verdict trạm: hàng watcher mất → "missing";
+ *   tươi (< 20') → "OK"; cũ → "STALE".
+ * - heartbeat_age_min nay là tuổi (phút) của hàng trạm CŨ NHẤT trong 2 hàng
+ *   collector/flow (null nếu cả 2 đều mất) — trước đây là tuổi của hàng mới
+ *   nhất bất kể tram. */
+function danhGiaHeartbeat(heartbeatRows, nowMs) {
+  const rows = Array.isArray(heartbeatRows) ? heartbeatRows : [];
+  const tim = (tram) => rows.find((r) => r && r.tram === tram) || null;
+  const hbCollector = tim("collector-247");
+  const hbFlow = tim("flow-247");
+  const hbWatcher = tim("watcher");
+  const tuoi = (hb) => (hb ? minutesAgo(hb.cap_nhat, nowMs) : null);
+  const tuoiCollector = tuoi(hbCollector);
+  const tuoiFlow = tuoi(hbFlow);
+  const tuoiWatcher = tuoi(hbWatcher);
+  let station;
+  if (tuoiCollector == null && tuoiFlow == null) station = "UNKNOWN";
+  else if (tuoiCollector != null && tuoiCollector < HEARTBEAT_FRESH_MIN && tuoiFlow != null && tuoiFlow < HEARTBEAT_FRESH_MIN) station = "OK";
+  else station = "STALE";
+  // heartbeat_age_min = tuổi của hàng trạm cũ nhất (xấu nhất) trong 2 hàng.
+  const tuoiTram = [tuoiCollector, tuoiFlow].filter((t) => t != null);
+  const heartbeatAge = tuoiTram.length ? Math.max(...tuoiTram) : null;
+  // Watcher: trạng thái theo meta.lastPollAt (lần poll cuối của watcher),
+  // KHÔNG theo cap_nhat — vì watcher-heartbeat.js vẫn ghi hàng ngay cả khi
+  // lastPollAt đã cũ (độ cũ chính là tín hiệu), nên cap_nhat tươi không có
+  // nghĩa là watcher còn sống. watcher_age_min vẫn là tuổi của hàng (cho
+  // biết script heartbeat có đang chạy không).
+  let watcherLastPoll = null;
+  const lp = hbWatcher && hbWatcher.meta && hbWatcher.meta.lastPollAt;
+  if (typeof lp === "number" && Number.isFinite(lp) && lp > 0) {
+    watcherLastPoll = Math.max(0, Math.round((nowMs - lp) / 60000));
+  }
+  let watcher;
+  if (!hbWatcher) watcher = "missing";
+  else if (watcherLastPoll == null) watcher = "UNKNOWN";
+  else watcher = watcherLastPoll < HEARTBEAT_FRESH_MIN ? "OK" : "STALE";
+  return {
+    station,
+    heartbeat_age_min: heartbeatAge,
+    watcher,
+    watcher_age_min: tuoiWatcher,
+    watcher_last_poll_min: watcherLastPoll,
+  };
+}
+
 function mockData(nowMs) {
   const min = (m) => new Date(nowMs - m * 60000).toISOString();
   return {
@@ -191,7 +240,8 @@ async function main() {
     }
     for (let attempt = 1; attempt <= 2; attempt++) {
       try {
-        heartbeatRows = await sb.readLatest("station_heartbeat", 5, "cap_nhat");
+        // B-18: lấy dư (10 hàng) để đủ cả 5 tram hiện có + chỗ cho tram mới.
+        heartbeatRows = await sb.readLatest("station_heartbeat", 10, "cap_nhat");
         signalRows = await sb.readSignals(50);
         break;
       } catch (err) {
@@ -200,10 +250,12 @@ async function main() {
       }
     }
   }
-  const hb = Array.isArray(heartbeatRows) && heartbeatRows.length ? heartbeatRows[0] : null;
-  const hbAge = hb ? minutesAgo(hb.cap_nhat, nowMs) : null;
-  const station = hbAge == null ? "UNKNOWN" : hbAge < HEARTBEAT_FRESH_MIN ? "OK" : "STALE";
-  log(`Tram: ${station} (heartbeat ${hb ? hbAge + " phut truoc" : "khong co"})`);
+  // B-18: đánh giá heartbeat theo từng tram (không lấy dòng mới nhất bất kể tram).
+  const kq = danhGiaHeartbeat(heartbeatRows, nowMs);
+  const station = kq.station;
+  const hbAge = kq.heartbeat_age_min;
+  log(`Tram: ${station} (heartbeat ${hbAge != null ? hbAge + " phut truoc" : "khong co"})`);
+  log(`Watcher: ${kq.watcher} (heartbeat ${kq.watcher_age_min != null ? kq.watcher_age_min + " phut truoc" : "khong co"}${kq.watcher_last_poll_min != null ? ", poll cuoi " + kq.watcher_last_poll_min + " phut truoc" : ""})`);
   const fresh = (Array.isArray(signalRows) ? signalRows : []).filter(
     (r) => minutesAgo(r.tsVao, nowMs) != null && minutesAgo(r.tsVao, nowMs) <= SIGNAL_MAX_AGE_MIN
   ).sort((a, b) => Date.parse(b.tsVao) - Date.parse(a.tsVao));
@@ -219,6 +271,9 @@ async function main() {
     mode: dryRun ? "dry-run" : "live",
     station,
     heartbeat_age_min: hbAge,
+    watcher: kq.watcher,
+    watcher_age_min: kq.watcher_age_min,
+    watcher_last_poll_min: kq.watcher_last_poll_min,
     signals_reviewed: verdicts.length,
     verdicts,
     ai,
@@ -230,9 +285,13 @@ async function main() {
   return 0;
 }
 
-main()
-  .then((code) => process.exit(code))
-  .catch((err) => {
-    log(`Runner hong: ${err && err.message || err}`);
-    process.exit(1);
-  });
+if (require.main === module) {
+  main()
+    .then((code) => process.exit(code))
+    .catch((err) => {
+      log(`Runner hong: ${err && err.message || err}`);
+      process.exit(1);
+    });
+}
+
+module.exports = { danhGiaHeartbeat, HEARTBEAT_FRESH_MIN };
