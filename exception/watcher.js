@@ -276,18 +276,30 @@ function sleepLog(cfg) {
   console.log("[exception] EXCEPTION_ENABLED=false — nhánh ngoai lé sleeps, nhánh chính untouched");
 }
 
+/* P1-4: fetch cả 2 khung của 1 coin song song (all-or-nothing — 1 khung lỗi
+ * thì Promise.all reject, coin đó không merge khung nào, đúng như bản tuần tự
+ * cũ; chỉ khác là khung còn lại vẫn được thử fetch chứ không bị bỏ qua). */
+async function fetchCoinBoth(coin, cfg) {
+  const [c15, c1m] = await Promise.all([
+    fetchCoinBar(coin, "15m", cfg),
+    fetchCoinBar(coin, "1m", cfg),
+  ]);
+  return { coin, c15, c1m };
+}
+
 async function tick(cfg, mem, state, log) {
   const series15 = {};
   const series1m = {};
-  for (const coin of cfg.coins) {
-    try {
-      const c15 = await fetchCoinBar(coin, "15m", cfg);
-      const c1m = await fetchCoinBar(coin, "1m", cfg);
-      mem.series15[coin] = mergeCandles(mem.series15[coin], c15, 120);
-      mem.series1m[coin] = mergeCandles(mem.series1m[coin], c1m, 120);
-    } catch {
-      state.counters.fetchErrors++;
-    }
+  // P1-4: fetch song song cả 6 (3 coin × 2 khung) — allSettled để 1 coin lỗi
+  // không giết các coin còn lại; merge theo từng coin SAU KHI tất cả xong,
+  // theo đúng thứ tự cfg.coins (allSettled giữ thứ tự) — kết quả merge
+  // giống hệt bản tuần tự. fetchErrors vẫn +1 đúng 1 lần/coin lỗi.
+  const ketQua = await Promise.allSettled(cfg.coins.map((coin) => fetchCoinBoth(coin, cfg)));
+  for (const kq of ketQua) {
+    if (kq.status === "rejected") { state.counters.fetchErrors++; continue; }
+    const { coin, c15, c1m } = kq.value;
+    mem.series15[coin] = mergeCandles(mem.series15[coin], c15, 120);
+    mem.series1m[coin] = mergeCandles(mem.series1m[coin], c1m, 120);
   }
   for (const coin of cfg.coins) {
     series15[coin] = mem.series15[coin] || [];
@@ -349,5 +361,5 @@ if (require.main === module) {
 
 module.exports = {
   loadConfig, isEnabled, mergeCandles, freshState, processTick, priceAt, ensureStateFields,
-  fetchOkx, fetchBinance, fetchCoinBar, gateCfg, validCandle,
+  fetchOkx, fetchBinance, fetchCoinBar, gateCfg, validCandle, tick,
 };
