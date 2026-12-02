@@ -76,7 +76,6 @@
   const HIST = { alerts: [], ok: false };
   /* Lịch sử 12h: backfill từ 01/01/2026 (mỗi ngày 2 khung 00:00/12:00 giờ VN) */
   const HIST12 = { data: null, meta: null, coin: "BTC", full: false, dangTai: false };
-  const TRAM_HIST_URL = "https://raw.githubusercontent.com/hayhahen-ui/Trade.2026/data/data/flow-history-12h.json";
   /* DS: nguồn duy nhất cho 2 bảng — gộp live + DB + "xem toàn bộ".
    * Live event unshift vào đầu; "xem toàn bộ" nối tiếp vào đuôi. */
   const DS = { whales: [], liqs: [] };
@@ -171,11 +170,9 @@
     if (HIST12.data || HIST12.dangTai) return;
     HIST12.dangTai = true;
     try {
-      const r = await fetch(TRAM_HIST_URL + "?v=" + Date.now(), { signal: AbortSignal.timeout(25000) });
-      if (!r.ok) throw new Error("HTTP " + r.status);
-      const j = await r.json();
-      HIST12.data = ((j && j.data) || []).slice().sort((a, b) => b.w - a.w);
-      HIST12.meta = (j && j.meta) || {};
+      const data = await DH.taiLichSu12h(); // P1-1: 1 fetch duy nhất, cache chung với engine (datahub.js)
+      HIST12.data = (data || []).slice().sort((a, b) => b.w - a.w);
+      HIST12.meta = (typeof DH.lichSu12hMeta === "function" ? DH.lichSu12hMeta() : null) || {};
     } catch (err) { HIST12.data = []; }
     HIST12.dangTai = false;
     veLichSu12h();

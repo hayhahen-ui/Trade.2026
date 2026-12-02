@@ -1205,8 +1205,9 @@ const _p22 = async () => {
 console.log("\n[22] lịch sử 12h — snapshot trạm + UI");
 {
   const uisrc = read("assets/js/datahub-ui.js");
-  // marker UI
-  ok(uisrc.indexOf("TRAM_HIST_URL") >= 0 && uisrc.indexOf("flow-history-12h.json") >= 0, "UI fetch lịch sử 12h từ nhánh data");
+  const dhsrc = read("assets/js/datahub.js");
+  // marker UI — P1-1: UI khong fetch truc tiep nua, dung chung loader taiLichSu12h() cua datahub.js
+  ok(uisrc.indexOf("DH.taiLichSu12h()") >= 0 && dhsrc.indexOf("flow-history-12h.json") >= 0, "UI dùng chung loader taiLichSu12h (datahub.js fetch flow-history-12h.json)");
   ok(uisrc.indexOf("napLichSu12h") >= 0 && uisrc.indexOf("veLichSu12h") >= 0, "có napLichSu12h + veLichSu12h");
   ok(uisrc.indexOf("Lịch sử dòng tiền 12h") >= 0, "thẻ 📚 Lịch sử dòng tiền 12h");
   ok(/00:00 và 12:00/.test(uisrc), "ghi rõ 2 khung 00:00 và 12:00 giờ VN");

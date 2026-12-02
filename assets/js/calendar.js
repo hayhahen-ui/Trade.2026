@@ -67,9 +67,9 @@ async function taiLichKinhTe(force = false) {
     const p = await fetchTEQuaJina(force);
     if (p?.sheets) ungVien.push({ payload: p, nguon: "⚡ TE real-time (r.jina.ai — tự động)" });
   } catch (e) { /* rơi xuống tầng dưới */ }
-  // Tầng 1: JSON trong repo (cùng origin)
+  // Tầng 1: JSON trong repo (cùng origin) — URL ổn định để HTTP cache dùng được
   try {
-    const p = await fetchJson(`data/economic_calendar_data.json?_=${Date.now()}`, { timeoutMs: 10000 });
+    const p = await fetchJson(`data/economic_calendar_data.json`, { timeoutMs: 10000 });
     if (p?.sheets) ungVien.push({ payload: p, nguon: "📦 JSON trong repo (tools/update_calendar.py)" });
   } catch {}
   // Tầng 2: file đã nạp thủ công

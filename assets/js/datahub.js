@@ -623,18 +623,23 @@
    *   - Thanh lý: liqLong nhiều (long bị quét) = lực bán đã xả ⇒ +điểm nhẹ × 20
    * Trả về { score, soKhung, tuNgay, denNgay, chiTiet } hoặc null nếu chưa nạp được. */
   const HIST12_URL = "https://raw.githubusercontent.com/hayhahen-ui/Trade.2026/data/data/flow-history-12h.json";
-  const hist12 = { data: null, dangTai: false, loi: null };
+  const hist12 = { data: null, meta: null, dangTai: false, loi: null, promise: null };
   async function taiLichSu12h() {
-    if (hist12.data || hist12.dangTai) return hist12.data;
+    if (hist12.data) return hist12.data;
+    if (hist12.promise) return hist12.promise; // đang tải dở — dùng chung 1 fetch
     hist12.dangTai = true;
-    try {
-      const r = await fetch(HIST12_URL + "?v=" + Date.now(), { signal: AbortSignal.timeout(25000) });
-      if (!r.ok) throw new Error("HTTP " + r.status);
-      const j = await r.json();
-      hist12.data = ((j && j.data) || []).slice().sort((a, b) => b.w - a.w);
-    } catch (e) { hist12.loi = String(e && e.message || e); hist12.data = []; }
-    hist12.dangTai = false;
-    return hist12.data;
+    hist12.promise = (async () => {
+      try {
+        const r = await fetch(HIST12_URL, { signal: AbortSignal.timeout(25000) });
+        if (!r.ok) throw new Error("HTTP " + r.status);
+        const j = await r.json();
+        hist12.data = ((j && j.data) || []).slice().sort((a, b) => b.w - a.w);
+        hist12.meta = (j && j.meta) || {};
+      } catch (e) { hist12.loi = String(e && e.message || e); hist12.data = []; hist12.meta = {}; }
+      hist12.dangTai = false;
+      return hist12.data;
+    })();
+    return hist12.promise;
   }
   // bản đồng bộ cho engine đã nạp sẵn (trả null nếu chưa có dữ liệu)
   function flowScore12h(coin, soKhung) {
@@ -697,6 +702,7 @@
     VERSION: "1.0.0",
     config: CFG, on, off, start, stop, setFilter, flowScore, derivsScore, tinhDiemDerivs,
     taiLichSu12h, flowScore12h,
+    lichSu12hMeta: () => hist12.meta || {},
     stats: () => store.stats || buildStats(),
     prices: () => store.prices,
     sources: () => Object.values(store.sources),

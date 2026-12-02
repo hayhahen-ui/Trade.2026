@@ -201,9 +201,9 @@ function boot() {
   setInterval(capNhatPhienBar, 30e3);
   setInterval(() => { if (SCREEN_HIENTAI === "bot") { veBotPositions(); veEquity(); } }, 5e3);
 
-  // Lịch kinh tế nạp nền (cho engine/bot né tin ★★★) + làm mới mỗi 15 phút
+  // Lịch kinh tế nạp nền (cho engine/bot né tin ★★★) + làm mới mỗi 15 phút — không force: cache RAM 5' + HTTP cache lo độ tươi
   taiLichKinhTe().catch(() => {});
-  setInterval(() => taiLichKinhTe(true).catch(() => {}), 15 * 60e3);
+  setInterval(() => taiLichKinhTe().catch(() => {}), 15 * 60e3);
 
   // Quét tín hiệu ngay và định kỳ
   quetTatCa();

@@ -618,7 +618,7 @@ function renderSoTinHieu(root) {
   root.appendChild(cTram);
   (async () => {
     try {
-      const resp = await fetch(TRAM_URL + "?t=" + Date.now());
+      const resp = await fetch(TRAM_URL); // P1-1: URL ổn định (không ?t=Date.now) để HTTP cache dùng được
       if (!resp.ok) throw new Error("HTTP " + resp.status);
       const d = await resp.json();
       cTram.innerHTML = "";
