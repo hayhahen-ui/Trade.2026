@@ -58,16 +58,20 @@ async function quetCoin(coin, veLai = false) {
     return null;
   }
 }
+const QUET_SONG_SONG = 6; // P1-2: số coin quét đồng thời mỗi lượt (giới hạn kết nối/trình duyệt)
+
 async function quetTatCa(force = false) {
   if (DANG_QUET && !force) return;
   DANG_QUET = true;
   try {
-    // quét tuần tự có giãn cách nhẹ để tránh rate-limit
-    // v2.11.0: quét cả coin user thêm trên màn hình Tín hiệu (ngoài watchlist trạm)
-    for (const coin of new Set([...SETTINGS.watchlist, ...danhSachCoinTinHieu()])) {
-      await quetCoin(coin);
-      await new Promise(r => setTimeout(r, 350));
+    // P1-2: quét song song theo nhóm (tối đa QUET_SONG_SONG coin/lượt) thay cho quét
+    // tuần tự + nghỉ 350ms/coin. quetCoin đã tự bắt lỗi từng coin (trả null) nên 1 coin
+    // lỗi không hỏng cả vòng; PAPER_BOT.tick() vẫn chạy sau khi đủ tín hiệu.
+    const coins = [...new Set([...SETTINGS.watchlist, ...danhSachCoinTinHieu()])];
+    for (let i = 0; i < coins.length; i += QUET_SONG_SONG) {
+      await Promise.allSettled(coins.slice(i, i + QUET_SONG_SONG).map((coin) => quetCoin(coin)));
     }
+    // v2.11.0: quét cả coin user thêm trên màn hình Tín hiệu (ngoài watchlist trạm)
     // sau khi có đủ tín hiệu → cho bot quét
     PAPER_BOT?.tick();
   } finally { DANG_QUET = false; }

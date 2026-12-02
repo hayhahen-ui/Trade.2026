@@ -2205,7 +2205,8 @@ console.log("\n[35] v2.17.0 — biên 15m + auto chấm điểm journal trình d
   ok(JSON.stringify(fb) === JSON.stringify(["BTC","ETH","SOL","BNB","DOGE","DYDX","SUI"]), "fetch lỗi → fallback 7 coin dự phòng");
   // wiring: main() dùng universe tự động
   ok(/const COINS = await layUniverseTuDong\(\)/.test(col), "main() lấy universe tự động mỗi vòng");
-  ok(/for \(const coin of COINS\)/.test(col), "vòng quét dùng universe (tín hiệu đạt chuẩn → journal-247.json → WhatsApp)");
+  // P1-2: vong quet song song theo nhom (chaySongSong) + ghi nhan tuan tu theo COINS
+  ok(/chaySongSong\(COINS/.test(col) && /for \(const \{ coin, kq, loi \} of ketQua\)/.test(col), "vòng quét dùng universe (song song chaySongSong, ghi nhận tuần tự theo COINS → journal-247.json → WhatsApp)");
 }
 };
 

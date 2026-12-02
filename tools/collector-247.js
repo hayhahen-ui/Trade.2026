@@ -112,6 +112,18 @@ function danhDauDungGhi(lyDo) {
   } catch {}
 }
 
+/* P1-2: chạy song song có giới hạn — chia items thành nhóm, mỗi nhóm chạy hết bằng
+ * Promise.all rồi mới sang nhóm sau. Kết quả giữ đúng thứ tự items. fn KHÔNG được
+ * reject (tự bắt lỗi, trả kết quả/lỗi trong giá trị) để 1 item lỗi không hỏng cả nhóm. */
+const SONG_SONG_TOI_DA = 5; // số coin chạy đồng thời mỗi lượt (mỗi coin 3 fetch nến)
+async function chaySongSong(items, fn, gioiHan) {
+  const kq = [];
+  for (let i = 0; i < items.length; i += gioiHan) {
+    kq.push(...await Promise.all(items.slice(i, i + gioiHan).map(fn)));
+  }
+  return kq;
+}
+
 async function main() {
   const batDau = Date.now();
   console.log(`[collector-247] bắt đầu ${new Date().toISOString()}`);
@@ -175,24 +187,30 @@ async function main() {
   const tomTat = [];
   const COINS = await layUniverseTuDong(); // 01/10/2026: AUTO — tự chọn coin theo volume, không fix cứng
   console.log(`  🌐 universe tự động: ${COINS.length} coin (${COINS.slice(0, 10).join(",")}${COINS.length > 10 ? ",…" : ""})`);
-  for (const coin of COINS) {
-    try {
-      const kq = await phanTichCoin(coin);
-      tomTat.push(`${coin}:${kq.verdict || "?"}${kq.score}`);
-      const rec = JOURNAL.ghiNhan(kq);
-      if (rec) console.log(`  📝 mới: ${coin} ${rec.side} @${rec.giaVao} điểm ${rec.diem}`);
-      // theo dõi setup tốt nhất trong ngày (có plan hợp lệ)
-      const p = kq.plan;
-      if (p && p.entry > 0 && p.sl > 0 && p.tp1 > 0 && (kq.score || 0) > (bestSetup.diem || -1)) {
-        bestSetup = { ngay: ngayStr, diem: kq.score, coin, verdict: kq.verdict, side: kq.side,
-          kq: { coin: kq.coin, verdict: kq.verdict, side: kq.side, score: kq.score, phase: kq.phase,
-            time: kq.time, plan: { entry: p.entry, sl: p.sl, tp1: p.tp1, rr1: p.rr1 },
-            htf: kq.htf, killzone: kq.killzone, checklist: kq.checklist } };
-        try { sandbox.localStorage.setItem(BEST_K, JSON.stringify(bestSetup)); } catch {}
-      }
-    } catch (e) {
+  // P1-2: phân tích song song theo nhóm (tối đa SONG_SONG_TOI_DA coin/lượt) — chỉ bước
+  // mạng (phanTichCoin) chạy song song; ghi nhận + bestSetup vẫn chạy tuần tự theo
+  // thứ tự COINS để giữ nguyên thứ tự tomTat/journal và cách phá tie của bestSetup.
+  const ketQua = await chaySongSong(COINS, async (coin) => {
+    try { return { coin, kq: await phanTichCoin(coin) }; }
+    catch (e) { return { coin, loi: e }; }
+  }, SONG_SONG_TOI_DA);
+  for (const { coin, kq, loi } of ketQua) {
+    if (loi) {
       tomTat.push(`${coin}:LỖI`);
-      console.log(`  ⚠ ${coin}: ${String(e.message || e).slice(0, 120)}`);
+      console.log(`  ⚠ ${coin}: ${String(loi.message || loi).slice(0, 120)}`);
+      continue;
+    }
+    tomTat.push(`${coin}:${kq.verdict || "?"}${kq.score}`);
+    const rec = JOURNAL.ghiNhan(kq);
+    if (rec) console.log(`  📝 mới: ${coin} ${rec.side} @${rec.giaVao} điểm ${rec.diem}`);
+    // theo dõi setup tốt nhất trong ngày (có plan hợp lệ)
+    const p = kq.plan;
+    if (p && p.entry > 0 && p.sl > 0 && p.tp1 > 0 && (kq.score || 0) > (bestSetup.diem || -1)) {
+      bestSetup = { ngay: ngayStr, diem: kq.score, coin, verdict: kq.verdict, side: kq.side,
+        kq: { coin: kq.coin, verdict: kq.verdict, side: kq.side, score: kq.score, phase: kq.phase,
+          time: kq.time, plan: { entry: p.entry, sl: p.sl, tp1: p.tp1, rr1: p.rr1 },
+          htf: kq.htf, killzone: kq.killzone, checklist: kq.checklist } };
+      try { sandbox.localStorage.setItem(BEST_K, JSON.stringify(bestSetup)); } catch {}
     }
   }
 

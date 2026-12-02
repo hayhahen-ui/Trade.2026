@@ -56,35 +56,54 @@ function danhDauDungGhi(lyDo) {
   } catch {}
 }
 
+/* P1-2: chạy song song có giới hạn — chia items thành nhóm, mỗi nhóm chạy hết bằng
+ * Promise.all rồi mới sang nhóm sau. Kết quả giữ đúng thứ tự items. fn KHÔNG được
+ * reject (tự bắt lỗi, trả kết quả/lỗi trong giá trị) để 1 item lỗi không hỏng cả nhóm. */
+const SONG_SONG_TOI_DA = 5; // số coin chạy đồng thời mỗi lượt (mỗi coin 1 fetch OKX/HL)
+async function chaySongSong(items, fn, gioiHan) {
+  const kq = [];
+  for (let i = 0; i < items.length; i += gioiHan) {
+    kq.push(...await Promise.all(items.slice(i, i + gioiHan).map(fn)));
+  }
+  return kq;
+}
+
 async function okxTrades(st) {
-  let moi = 0;
-  for (const coin of COINS) {
+  // P1-2: fetch song song theo nhóm (tối đa SONG_SONG_TOI_DA coin/lượt), rồi mới ghi
+  // vào kho theo thứ tự COINS — giữ nguyên thứ tự st.whales/st.last như quét tuần tự.
+  const ketQua = await chaySongSong(COINS, async (coin) => {
     try {
       const d = await jget(`https://www.okx.com/api/v5/market/trades?instId=${coin}-USDT-SWAP&limit=100`);
       const last = st.last["okxT" + coin] || "0";
       let maxId = last;
+      const rows = [];
       for (const t of (d.data || [])) {
         if (String(t.tradeId) <= last) continue;
         if (String(t.tradeId) > maxId) maxId = String(t.tradeId);
         const price = num(t.px), qty = num(t.sz), usd = price * qty;
         if (usd < NGUONG) continue;
-        st.whales.push({
+        rows.push({
           id: `okx-${t.tradeId}`, san: "OKX", coin,
           price, qty, usd: Math.round(usd),
           side: String(t.side).toUpperCase() === "SELL" ? "SELL" : "BUY",
           ts: num(t.ts) || Date.now(),
         });
-        moi++;
       }
-      st.last["okxT" + coin] = maxId;
-    } catch (e) { console.log(`  ⚠ OKX trades ${coin}: ${e.message.slice(0, 80)}`); }
+      return { coin, rows, maxId };
+    } catch (e) { console.log(`  ⚠ OKX trades ${coin}: ${e.message.slice(0, 80)}`); return { coin, rows: [], maxId: null }; }
+  }, SONG_SONG_TOI_DA);
+  let moi = 0;
+  for (const { coin, rows, maxId } of ketQua) {
+    for (const r of rows) { st.whales.push(r); moi++; }
+    if (maxId !== null) st.last["okxT" + coin] = maxId;
   }
   return moi;
 }
 
 async function hlTrades(st) {
-  let moi = 0;
-  for (const coin of COINS) {
+  // P1-2: fetch song song theo nhóm (tối đa SONG_SONG_TOI_DA coin/lượt), rồi mới ghi
+  // vào kho theo thứ tự COINS — giữ nguyên thứ tự st.whales/st.last như quét tuần tự.
+  const ketQua = await chaySongSong(COINS, async (coin) => {
     try {
       const arr = await jget("https://api.hyperliquid.xyz/info", {
         method: "POST", headers: { "Content-Type": "application/json" },
@@ -92,50 +111,61 @@ async function hlTrades(st) {
       });
       const last = st.last["hlT" + coin] || 0;
       let maxTid = last;
+      const rows = [];
       for (const t of (Array.isArray(arr) ? arr : [])) {
         const tid = num(t.tid);
         if (tid <= last) continue;
         if (tid > maxTid) maxTid = tid;
         const price = num(t.px), qty = num(t.sz), usd = price * qty;
         if (usd < NGUONG) continue;
-        st.whales.push({
+        rows.push({
           id: `hl-${t.hash || t.tid || t.time}-${t.sz}`, san: "HYPERLIQUID", coin,
           price, qty, usd: Math.round(usd),
           side: t.side === "B" ? "BUY" : "SELL",
           ts: num(t.time) || Date.now(),
         });
-        moi++;
       }
-      st.last["hlT" + coin] = maxTid;
-    } catch (e) { console.log(`  ⚠ HL trades ${coin}: ${e.message.slice(0, 80)}`); }
+      return { coin, rows, maxTid };
+    } catch (e) { console.log(`  ⚠ HL trades ${coin}: ${e.message.slice(0, 80)}`); return { coin, rows: [], maxTid: null }; }
+  }, SONG_SONG_TOI_DA);
+  let moi = 0;
+  for (const { coin, rows, maxTid } of ketQua) {
+    for (const r of rows) { st.whales.push(r); moi++; }
+    if (maxTid !== null) st.last["hlT" + coin] = maxTid;
   }
   return moi;
 }
 
 async function okxLiqs(st) {
-  let moi = 0;
-  for (const coin of COINS) {
+  // P1-2: fetch song song theo nhóm (tối đa SONG_SONG_TOI_DA coin/lượt), rồi mới ghi
+  // vào kho theo thứ tự COINS — giữ nguyên thứ tự st.liqs/st.last như quét tuần tự.
+  const ketQua = await chaySongSong(COINS, async (coin) => {
     try {
       const d = await jget(`https://www.okx.com/api/v5/public/liquidation-orders?instType=SWAP&uly=${coin}-USDT&state=filled&limit=100`);
       const last = st.last["okxL" + coin] || 0;
       let maxTs = last;
+      const rows = [];
       for (const g of (d.data || [])) {
         for (const x of (g.details || [])) {
           const ts = num(x.ts);
           if (ts <= last) continue;
           if (ts > maxTs) maxTs = ts;
           const price = num(x.bkPx), qty = num(x.sz), usd = price * qty;
-          st.liqs.push({
+          rows.push({
             id: `okxl-${x.ts}-${coin}-${x.sz}`, san: "OKX", coin,
             price, qty, usd: Math.round(usd),
             huong: String(x.side).toUpperCase() === "SELL" ? "LONG" : "SHORT",
             ts: ts || Date.now(),
           });
-          moi++;
         }
       }
-      st.last["okxL" + coin] = maxTs;
-    } catch (e) { console.log(`  ⚠ OKX liq ${coin}: ${e.message.slice(0, 80)}`); }
+      return { coin, rows, maxTs };
+    } catch (e) { console.log(`  ⚠ OKX liq ${coin}: ${e.message.slice(0, 80)}`); return { coin, rows: [], maxTs: null }; }
+  }, SONG_SONG_TOI_DA);
+  let moi = 0;
+  for (const { coin, rows, maxTs } of ketQua) {
+    for (const r of rows) { st.liqs.push(r); moi++; }
+    if (maxTs !== null) st.last["okxL" + coin] = maxTs;
   }
   return moi;
 }
