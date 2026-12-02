@@ -13,6 +13,7 @@
 "use strict";
 const fs = require("fs");
 const path = require("path");
+const { docKhoFlow, ghiThemStore } = require("./flow-store");
 
 const ROOT = path.join(__dirname, "..");
 const DATA_DIR = path.join(ROOT, "data");
@@ -38,8 +39,8 @@ const jget = async (url, opt = {}) => {
 const num = (v) => { const n = parseFloat(v); return Number.isFinite(n) ? n : 0; };
 
 function napStore() {
-  try { return JSON.parse(fs.readFileSync(STORE_PATH, "utf8")); }
-  catch { return { last: {}, whales: [], liqs: [] }; }
+  // P1-3: đọc qua flow-store (JSON cũ + JSONL append-only đều đọc được).
+  return docKhoFlow(STORE_PATH) || { last: {}, whales: [], liqs: [] };
 }
 function luuStore(s) { fs.writeFileSync(STORE_PATH, JSON.stringify(s)); }
 function dungLuongKho() {
@@ -229,7 +230,13 @@ async function main() {
   const w1 = await okxTrades(st);
   const w2 = await hlTrades(st);
   const l1 = await okxLiqs(st);
-  luuStore(st);
+  // P1-3: chỉ append dòng mới + con trỏ last (di trú JSON→JSONL 1 lần ở lần ghi đầu).
+  const moiWhales = st.whales.slice(st.whales.length - (w1 + w2));
+  const moiLiqs = st.liqs.slice(st.liqs.length - l1);
+  // Bổ sung của Muse (không có trong diff ML AI): ghiThemStore trả false thì log,
+  // vì bản cũ luuStore throw nên lỗi ghi thấy ngay, còn bản mới im lặng sẽ mất dữ liệu không hay.
+  if (!ghiThemStore(STORE_PATH, st, { whales: moiWhales, liqs: moiLiqs }))
+    console.log("[flow-247] CẢNH BÁO: không ghi được kho (ghiThemStore trả false)");
   fs.mkdirSync(DATA_DIR, { recursive: true });
   const payloadFlow = {
     tram: "flow-247",
@@ -239,29 +246,24 @@ async function main() {
     whales: st.whales.slice(-800),
     liqs: st.liqs.slice(-800),
   };
+  // B-20: ghi payload 1 lần — meta.bytes = cỡ payload chưa có meta (như stat cũ).
+  payloadFlow.meta = {
+    bytes: Buffer.byteLength(JSON.stringify(payloadFlow), "utf8"),
+    storeBytes: dungLuongKho(),
+    whales: st.whales.length, liqs: st.liqs.length,
+    hetBoNho: false,
+    chinhSach: "không tự xóa; đầy 50MB thì dừng ghi và nhắc user",
+    chuThich: "file công khai (nhánh data) + kho server",
+  };
   fs.writeFileSync(PUBLIC_PATH, JSON.stringify(payloadFlow));
-  /* meta dung lượng: web hiện cảnh báo chiếm dụng */
-  try {
-    const statPub = fs.statSync(PUBLIC_PATH);
-    let storeBytes = 0;
-    try { storeBytes = fs.statSync(STORE_PATH).size; } catch {}
-    payloadFlow.meta = {
-      bytes: statPub.size, storeBytes,
-      whales: st.whales.length, liqs: st.liqs.length,
-      hetBoNho: false,
-      chinhSach: "không tự xóa; đầy 50MB thì dừng ghi và nhắc user",
-      chuThich: "file công khai (nhánh data) + kho server",
-    };
-    fs.writeFileSync(PUBLIC_PATH, JSON.stringify(payloadFlow));
-  } catch {}
   /* Dual-write (hybrid 1+2, Wave 2): ghi dòng mới lên Supabase, best-effort tuyệt đối.
    * Lỗi Supabase (chưa có key, mạng, 401...) chỉ log, KHÔNG fail vòng chạy,
    * JSON vẫn là nguồn thật trong giai đoạn dual-write. Upsert theo id nên chạy
    * lại an toàn. Dòng mới = phần append thêm sau lần fetch (w1+w2 / l1). */
   let sbGhi = "Supabase: bỏ qua";
   try {
-    const newWhales = st.whales.slice(st.whales.length - (w1 + w2));
-    const newLiqs = st.liqs.slice(st.liqs.length - l1);
+    const newWhales = moiWhales;
+    const newLiqs = moiLiqs;
     if (newWhales.length + newLiqs.length > 0) {
       const { createFromEnv } = require("./supabase-writer");
       const sb = createFromEnv();

@@ -12,6 +12,7 @@
 const fs = require("fs");
 const path = require("path");
 const vm = require("vm");
+const { docKhoFlow } = require("./flow-store");
 
 const ROOT = path.join(__dirname, "..");
 const DATA_DIR = path.join(ROOT, "data");
@@ -144,11 +145,9 @@ async function main() {
 
   /* (F) 20/11/2026 — Liq Feed: cấp DataHub/DataHubBridge cho engine từ kho dòng tiền.
    * __docKhoFlow đọc lại file kho TƯƠI từ đĩa mỗi khi napLiqFeed() gọi (1 lần/vòng,
-   * trước vòng quét). Kho thiếu/hỏng => engine chạy không dongTien như trước, không crash. */
-  sandbox.__docKhoFlow = () => {
-    try { return JSON.parse(fs.readFileSync(FLOW_STORE_PATH, "utf8")); }
-    catch { return null; }
-  };
+   * trước vòng quét). P1-3: đọc qua flow-store (JSON cũ + JSONL append-only).
+   * Kho thiếu/hỏng => engine chạy không dongTien như trước, không crash. */
+  sandbox.__docKhoFlow = () => docKhoFlow(FLOW_STORE_PATH);
   try {
     load("assets/js/liq-feed.js");
     const okFeed = vm.runInContext("napLiqFeed()", ctx);
@@ -258,23 +257,18 @@ async function main() {
     })),
   };
   fs.mkdirSync(DATA_DIR, { recursive: true });
-  fs.writeFileSync(PUBLIC_PATH, JSON.stringify(payload));
   luuStore();
-  /* meta dung lượng: web hiện cảnh báo chiếm dụng */
-  try {
-    const statPub = fs.statSync(PUBLIC_PATH);
-    let storeBytes = 0;
-    try { storeBytes = fs.statSync(STORE_PATH).size; } catch {}
-    payload.meta = {
-      bytes: statPub.size, storeBytes,
-      phamViThongKe: "toan-store", // A12 (02/12/2026): thongKe tinh tren TOAN store (ds.length ban ghi), khong phai chi 120 ban ghi trong tinHieu
-      banGhi: ds.length, gioiHanBoNho: "1MB",
-      hetBoNho: false,
-      chinhSach: "không tự xóa; đầy thì dừng ghi và nhắc user",
-      chuThich: "file công khai (nhánh data) + kho server",
-    };
-    fs.writeFileSync(PUBLIC_PATH, JSON.stringify(payload));
-  } catch {}
+  // B-20: ghi payload 1 lần — meta.bytes = cỡ payload chưa có meta (như stat cũ).
+  payload.meta = {
+    bytes: Buffer.byteLength(JSON.stringify(payload), "utf8"),
+    storeBytes: dungLuongKhoJournal(),
+    phamViThongKe: "toan-store", // A12 (02/12/2026): thongKe tinh tren TOAN store (ds.length ban ghi), khong phai chi 120 ban ghi trong tinHieu
+    banGhi: ds.length, gioiHanBoNho: "1MB",
+    hetBoNho: false,
+    chinhSach: "không tự xóa; đầy thì dừng ghi và nhắc user",
+    chuThich: "file công khai (nhánh data) + kho server",
+  };
+  fs.writeFileSync(PUBLIC_PATH, JSON.stringify(payload));
   console.log(`  quét: ${tomTat.join(" ")}`);
   console.log(`  journal: ${ds.length} bản ghi | chấm: ${cham.ok}/${cham.tong} (lỗi ${cham.loi})`);
   console.log(`  xong trong ${((Date.now() - batDau) / 1000).toFixed(0)}s → ${PUBLIC_PATH}`);

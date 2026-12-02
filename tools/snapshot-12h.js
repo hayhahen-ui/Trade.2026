@@ -10,6 +10,7 @@
 "use strict";
 const fs = require("fs");
 const path = require("path");
+const { docKhoFlow } = require("./flow-store");
 
 const ROOT = path.join(__dirname, "..");
 const STORE = process.env.SNAP_STORE || path.join(ROOT, "data", ".flow-247-store.json");
@@ -28,9 +29,9 @@ function main() {
   const fmt = (t) => new Date(t).toLocaleString("vi-VN", { timeZone: "Asia/Ho_Chi_Minh" });
   console.log(`[snapshot-12h] cửa sổ ${fmt(w)} → ${fmt(wEnd)}`);
 
-  let store;
-  try { store = JSON.parse(fs.readFileSync(STORE, "utf8")); }
-  catch (e) { console.log("[snapshot-12h] không đọc được store:", e.message); return; }
+  // P1-3: đọc qua flow-store (JSON cũ + JSONL append-only đều đọc được).
+  const store = docKhoFlow(STORE);
+  if (!store) { console.log("[snapshot-12h] không đọc được store"); return; }
 
   const agg = {}; // coin -> bản ghi
   const rec = (coin) => agg[coin] || (agg[coin] = {

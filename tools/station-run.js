@@ -23,6 +23,7 @@ const path = require("path");
 const { spawnSync } = require("child_process");
 
 const writer = require("./supabase-writer.js");
+const { docKhoFlow } = require("./flow-store");
 
 const ROOT = path.join(__dirname, "..");
 const DATA_DIR = path.join(ROOT, "data");
@@ -196,7 +197,8 @@ async function main() {
   runNode("tools/flow-collector.js");
 
   /* ---------- 6. Đẩy dòng tiền lên Supabase ---------- */
-  const flowStoreAfter = readJsonFile(FLOW_STORE, { last: {}, whales: [], liqs: [] });
+  // P1-3: đọc kho qua flow-store (JSON cũ + JSONL append-only); hỏng → fallback rỗng như trước.
+  const flowStoreAfter = docKhoFlow(FLOW_STORE) || { last: {}, whales: [], liqs: [] };
   const whalesMoi = Array.isArray(flowStoreAfter.whales) ? flowStoreAfter.whales : [];
   const liqsMoi = Array.isArray(flowStoreAfter.liqs) ? flowStoreAfter.liqs : [];
   if (DRY) {
