@@ -56,7 +56,9 @@ const JOURNAL = {
         coin, side, loai: "that", // that = tín hiệu thật (đủ chuẩn vào lệnh)
         tsVao: kq.time || now,
         giaVao: p.entry, sl: p.sl, tp: p.tp1,
-        rr: p.rr1 || +(Math.abs(p.tp1 - p.entry) / Math.abs(p.entry - p.sl)).toFixed(2),
+        // A3 (02/12/2026): RR luu phai tinh lai tu gia DA LAM TRON (p.entry/p.sl/p.tp1
+        // da qua lamTron o engine). p.rr1 tinh tu gia chua lam tron nen lech toi 0,2R.
+        rr: Math.abs(p.entry - p.sl) > 0 ? +(Math.abs(p.tp1 - p.entry) / Math.abs(p.entry - p.sl)).toFixed(2) : p.rr1,
         diem: kq.score, phase: kq.phase,
         nn: kq.nnXacSuat != null ? +kq.nnXacSuat : null, // v2.13.0: NN shadow — chỉ quan sát
         phien: kq.killzone?.ten || kq.killzone?.id || "—",
@@ -105,7 +107,9 @@ const JOURNAL = {
         verdictGoc: verdict,
         tsVao: kq.time || now,
         giaVao: p.entry, sl: p.sl, tp: p.tp1,
-        rr: p.rr1 || +(Math.abs(p.tp1 - p.entry) / Math.abs(p.entry - p.sl)).toFixed(2),
+        // A3 (02/12/2026): RR luu phai tinh lai tu gia DA LAM TRON (p.entry/p.sl/p.tp1
+        // da qua lamTron o engine). p.rr1 tinh tu gia chua lam tron nen lech toi 0,2R.
+        rr: Math.abs(p.entry - p.sl) > 0 ? +(Math.abs(p.tp1 - p.entry) / Math.abs(p.entry - p.sl)).toFixed(2) : p.rr1,
         diem: kq.score, phase: kq.phase,
         nn: kq.nnXacSuat != null ? +kq.nnXacSuat : null, // v2.13.0: NN shadow — chỉ quan sát
         phien: kq.killzone?.ten || kq.killzone?.id || "—",
@@ -353,7 +357,11 @@ function _thongKeCore(ds) {
   const rCua = (r) => (r.ketQua && typeof r.ketQua.r === "number" && isFinite(r.ketQua.r)) ? r.ketQua.r
     : (typeof r.r === "number" && isFinite(r.r)) ? r.r : null;
   const xong = ds.filter(r => r.trangThai === "thang" || r.trangThai === "thua" || r.trangThai === "het_han");
-  const thang = xong.filter(r => (rCua(r) ?? (r.trangThai === "thang" ? 1 : -1)) > 0);
+  // A7 (02/12/2026): MOT dinh nghia "thang" duy nhat cho ca tong va bucket: thang <=> R > 0
+  // (het_han co R duong van la thang; het_han khong R thi tinh theo trangThai cu).
+  // Dung chung ham nay o ca bo loc tong (thang) va gom bucket — tong bucket luon bang tong chung.
+  const thangTheoR = r => (rCua(r) ?? (r.trangThai === "thang" ? 1 : -1)) > 0;
+  const thang = xong.filter(thangTheoR);
   const thua = xong.filter(r => (rCua(r) ?? (r.trangThai === "thua" ? -1 : 1)) <= 0);
   const st = {
     tong: ds.length, xong: xong.length, thang: thang.length, thua: thua.length,
@@ -377,7 +385,7 @@ function _thongKeCore(ds) {
       const k = keyFn(r);
       bucket[k] = bucket[k] || { n: 0, thang: 0 };
       bucket[k].n++;
-      if (r.trangThai === "thang") bucket[k].thang++;
+      if (thangTheoR(r)) bucket[k].thang++;
     }
     for (const k of Object.keys(bucket)) bucket[k].wr = Math.round(bucket[k].thang / bucket[k].n * 100);
   };
@@ -555,6 +563,7 @@ const TRANG_THAI_JOURNAL = {
   thang: ["✅ Thắng (chạm TP1)", "up"],
   thua: ["❌ Thua (chạm SL)", "down"],
   het_han: ["⌛ Hết hạn 15m", "muted"],
+  khong_hop_le: ["🚫 Không hợp lệ", "muted"], // A6 (02/12/2026): trang thai thu 7 do chamDiemLenh sinh ra (gia vao ngoai bracket)
   khong_ro: ["❓ Không rõ (SL&TP cùng nến)", "muted"], // v2.17.1 (A08)
   thieu_du_lieu: ["⚠️ Thiếu dữ liệu nến", "muted"], // v2.17.1 (A07)
 };

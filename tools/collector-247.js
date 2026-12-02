@@ -229,6 +229,10 @@ async function main() {
       giaVao: r.giaVao, sl: r.sl, tp: r.tp, rr: r.rr, diem: r.diem,
       // A' 15/10: đưa giá vào kế hoạch ra journal public để UI/tin đọc trước, fallback giaVao
       giaVaoKeHoach: r.giaVaoKeHoach != null ? r.giaVaoKeHoach : null,
+      // A12 (02/12/2026): bo sung 8 truong con thieu — payload phai la ban sao trung thuc
+      // cua 120 ban ghi cuoi (truoc day UI doc r.cauTruc luon ra null).
+      cauTruc: r.cauTruc ?? null, ob: r.ob ?? null, nen: r.nen ?? null, checklist: r.checklist ?? null,
+      phase: r.phase ?? null, verdictGoc: r.verdictGoc ?? null, lyDo: r.lyDo ?? null, tsEntryMoPhong: r.tsEntryMoPhong ?? null,
       phien: r.phien, bias4h: r.bias4h, trangThai: r.trangThai,
       ketQua: r.ketQua, daDanhGiaDen: r.daDanhGiaDen,
       nn: r.nn != null ? r.nn : null, // v2.13.0: xác suất thắng do NN shadow dự đoán
@@ -245,6 +249,7 @@ async function main() {
     try { storeBytes = fs.statSync(STORE_PATH).size; } catch {}
     payload.meta = {
       bytes: statPub.size, storeBytes,
+      phamViThongKe: "toan-store", // A12 (02/12/2026): thongKe tinh tren TOAN store (ds.length ban ghi), khong phai chi 120 ban ghi trong tinHieu
       banGhi: ds.length, gioiHanBoNho: "1MB",
       hetBoNho: false,
       chinhSach: "không tự xóa; đầy thì dừng ghi và nhắc user",
