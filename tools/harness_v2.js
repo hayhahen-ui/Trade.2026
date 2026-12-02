@@ -2008,7 +2008,7 @@ console.log("\n[33] v2.17.0 — NN v2: missing-mask, snapshot contract, nhãn ne
 
   // 13. version
   ok(/Trade\.2026 v2\.17\.5/.test(read("index.html")), "index.html đã lên v2.17.5");
-  ok(/neural\.js\?v=2\.17\.2/.test(read("index.html")), "index.html nạp neural.js v2.17.2");
+  ok(/neural\.js\?v=2\.17\.5/.test(read("index.html")), "index.html nạp neural.js v2.17.5");
 }
 };
 
@@ -2108,7 +2108,7 @@ console.log("\n[34] v2.17.0 — A06: từ chối artifact hỏng/legacy, báo đ
 
   // 12. version
   ok(/Trade\.2026 v2\.17\.5/.test(read("index.html")), "index.html đã lên v2.17.5");
-  ok(/neural\.js\?v=2\.17\.2/.test(read("index.html")), "index.html nạp neural.js v2.17.2");
+  ok(/neural\.js\?v=2\.17\.5/.test(read("index.html")), "index.html nạp neural.js v2.17.5");
 }
 };
 
@@ -2171,7 +2171,7 @@ console.log("\n[35] v2.17.0 — biên 15m + auto chấm điểm journal trình d
 
   // version
   ok(/Trade\.2026 v2\.17\.5/.test(read("index.html")), "index.html đã lên v2.17.5");
-  ok(/app\.js\?v=2\.17\.2/.test(read("index.html")), "index.html nạp app.js v2.17.2");
+  ok(/app\.js\?v=2\.17\.5/.test(read("index.html")), "index.html nạp app.js v2.17.5");
 
   // phạm vi trạm AUTO (quyết định user 01/10/2026): tự chọn coin theo volume, không fix cứng
   const col = read("tools/collector-247.js");
@@ -2345,10 +2345,10 @@ console.log("\n[36] v2.15.0 — cầu nối trình duyệt → trạm → WhatsA
 {
   const idx = fs.readFileSync("index.html", "utf8");
   ok(/Trade\.2026 v2\.17\.5/.test(idx), "index.html đã lên v2.17.5");
-  ok(/assets\/js\/bridge\.js\?v=2\.15\.0/.test(idx), "index.html nạp bridge.js?v=2.15.0");
-  ok(/assets\/js\/config\.js\?v=2\.17\.5/.test(idx), "cache-bust config.js");
-  ok(/assets\/js\/screens2\.js\?v=2\.17\.3/.test(idx), "cache-bust screens2.js");
-  ok(/assets\/js\/app\.js\?v=2\.17\.2/.test(idx), "cache-bust app.js");
+  ok(/assets\/dist\/bridge\.js\?v=2\.17\.5/.test(idx), "index.html nạp dist/bridge.js?v=2.17.5");
+  ok(/assets\/dist\/config\.js\?v=2\.17\.5/.test(idx), "cache-bust dist/config.js");
+  ok(/assets\/dist\/screens2\.js\?v=2\.17\.5/.test(idx), "cache-bust dist/screens2.js");
+  ok(/assets\/dist\/app\.js\?v=2\.17\.5/.test(idx), "cache-bust dist/app.js");
   const app = fs.readFileSync("assets/js/app.js", "utf8");
   ok(/BRIDGE\.khoiDong\(\)/.test(app), "app.js boot gọi BRIDGE.khoiDong()");
   const s2 = fs.readFileSync("assets/js/screens2.js", "utf8");
@@ -2504,10 +2504,8 @@ console.log("\n[37] v2.17.0 — A07/A09/A10/A11/A21/A22 + trainer temporal");
   const cfg = read("assets/js/config.js");
   ok(/const APP_VERSION = "2\.17\.5"/.test(cfg), "config.js APP_VERSION = 2.17.5");
   ok(/Trade\.2026 v2\.17\.5/.test(idx), "index.html title/header v2.17.5");
-  for (const f of ["config.js", "smc.js", "exchanges.js", "journal.js", "engine.js", "screens.js", "autorun-panel.js"])
+  for (const f of ["config.js", "smc.js", "exchanges.js", "journal.js", "engine.js", "screens.js", "autorun-panel.js", "ta.js", "neural.js", "app.js"])
     ok(new RegExp(f.replace(".", "\\.") + "\\?v=2\\.17\\.5").test(idx), `cache-bust ${f} = 2.17.5`);
-  for (const f of ["ta.js", "neural.js", "app.js"])
-    ok(new RegExp(f.replace(".", "\\.") + "\\?v=2\\.17\\.2").test(idx), `cache-bust ${f} = 2.17.2 (không sửa đợt này)`);
 
   // --- A04: chiaTheoThoiGian — sắp xếp theo asOf, cắt 60/20/20, purge 15m ---
   const srcTrain = read("tools/train-nn.js");
@@ -2606,14 +2604,31 @@ const _p39 = async () => {
   const srcScreens = read("assets/js/screens.js");
   ok(/ganPanelAutoRun\(root\)/.test(srcScreens), "screens.js: renderTongQuan gọi ganPanelAutoRun(root)");
   const srcIndex = read("index.html");
-  ok(/assets\/js\/autorun-panel\.js\?v=2\.17\.5/.test(srcIndex), "index.html: nạp autorun-panel.js?v=2.17.5");
-  ok(/assets\/js\/screens\.js\?v=2\.17\.5/.test(srcIndex), "index.html: screens.js bump ?v=2.17.5 (cache-busting)");
+  ok(/assets\/dist\/autorun-panel\.js\?v=2\.17\.5/.test(srcIndex), "index.html: nạp dist/autorun-panel.js?v=2.17.5");
+  ok(/assets\/dist\/screens\.js\?v=2\.17\.5/.test(srcIndex), "index.html: dist/screens.js bump ?v=2.17.5 (cache-busting)");
   const srcConfig = read("assets/js/config.js");
   ok(/APP_VERSION = "2\.17\.5"/.test(srcConfig), "config.js: APP_VERSION 2.17.5");
   console.log("[39] pass");
 };
 
-_p9.then(_p10).then(_p11).then(_p12).then(_p13).then(_p14).then(_p15).then(_p16).then(_p17).then(_p18).then(_p19).then(_p20).then(_p21).then(_p22).then(_p23).then(_p24).then(_p30).then(_p31).then(_p32).then(_p33).then(_p34).then(_p35).then(_p36).then(_p37).then(_p38).then(_p39).then(() => {
+const _p40 = async () => {
+console.log("\n[40] Phase 4 — H8: assets/dist đồng bộ với assets/js (build-dist)");
+  const crypto = require("crypto");
+  const sha = (f) => crypto.createHash("sha256").update(fs.readFileSync(path.join(ROOT, f))).digest("hex");
+  const idx = read("index.html");
+  const distFiles = [...idx.matchAll(/<script defer src="assets\/dist\/([^"]+?)\.js\?v=2\.17\.5"><\/script>/g)].map((m) => m[1] + ".js");
+  ok(distFiles.length === 30, "index.html nạp đủ 30 file dist với defer + ?v=2.17.5", "n=" + distFiles.length);
+  const stale = [];
+  for (const name of distFiles) {
+    let h = "";
+    try { h = (read("assets/dist/" + name).match(/sha256=([0-9a-f]{64})/) || [])[1] || ""; } catch {}
+    if (h !== sha("assets/js/" + name)) stale.push(name);
+  }
+  ok(stale.length === 0, "assets/dist đồng bộ với assets/js (chạy node tools/build-dist.js nếu lỗi thời)", stale.join(","));
+  console.log("[40] pass");
+};
+
+_p9.then(_p10).then(_p11).then(_p12).then(_p13).then(_p14).then(_p15).then(_p16).then(_p17).then(_p18).then(_p19).then(_p20).then(_p21).then(_p22).then(_p23).then(_p24).then(_p30).then(_p31).then(_p32).then(_p33).then(_p34).then(_p35).then(_p36).then(_p37).then(_p38).then(_p39).then(_p40).then(() => {
 console.log(`\nKết quả: ${pass} pass, ${fail} fail`);
 process.exit(fail ? 1 : 0);
 });

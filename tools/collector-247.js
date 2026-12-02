@@ -13,12 +13,16 @@ const fs = require("fs");
 const path = require("path");
 const vm = require("vm");
 const { docKhoFlow } = require("./flow-store");
+const { docUniverseCache, luuUniverseCache, UNIVERSE_CACHE_TTL_MS } = require("./universe-cache"); // H2: cache universe 4h
+const { napKlineCache, luuKlineCache, klineCacheFetch } = require("./kline-file-cache"); // H3: cache nến 4h/1h trên file
 
 const ROOT = path.join(__dirname, "..");
 const DATA_DIR = path.join(ROOT, "data");
 const PUBLIC_PATH = path.join(DATA_DIR, "journal-247.json"); // payload web tải về
 const STORE_PATH = path.join(DATA_DIR, ".journal-247-store.json"); // toàn bộ localStorage sandbox
 const FLOW_STORE_PATH = path.join(DATA_DIR, ".flow-247-store.json"); // kho dòng tiền (lệnh lớn + thanh lý OKX/Hyperliquid) — hướng F 20/11/2026
+const UNIVERSE_CACHE_PATH = path.join(DATA_DIR, ".universe-cache.json"); // H2: cache universe 4h (không đẩy lên data)
+const KLINE_CACHE_PATH = path.join(DATA_DIR, ".kline-cache.json"); // H3: cache nến 4h/1h (không đẩy lên data)
 const PUSH_STAMP = path.join(DATA_DIR, ".journal-247-push.txt");
 /* 01/10/2026 (quyết định của user): chế độ AUTO — trạm tự chọn coin để quét thay vì
  * danh sách cố định. Mỗi vòng: lấy top 30 cặp USDT theo volume 24h (spot ticker qua
@@ -46,15 +50,28 @@ function chonUniverse(tickers, topN) {
   for (const c of COINS_DU_PHONG) if (!top.includes(c)) top.push(c); // giữ coin cũ
   return top;
 }
+/* H2: cache universe 4h trên file — top-30 theo volume không đổi mấy trong 4h,
+ * fetch 6 lần/ngày thay vì 96. Cache hết hạn/hỏng → fetch lại như cũ;
+ * fetch lỗi mà còn cache cũ → trả cache cũ (tốt hơn 7 coin dự phòng). */
 async function layUniverseTuDong() {
+  let cacheCu = null; // universe cũ (hết hạn) — fallback khi fetch lỗi
+  try {
+    const cached = docUniverseCache(UNIVERSE_CACHE_PATH);
+    if (cached) {
+      if (Date.now() - cached.at < UNIVERSE_CACHE_TTL_MS) return cached.coins;
+      cacheCu = cached.coins;
+    }
+  } catch (e) {}
   try {
     const r = await fetch("https://data-api.binance.vision/api/v3/ticker/24hr"); // spot ticker: cùng host engine dùng (không bị chặn geo); universe chỉ cần coin thanh khoản
     if (!r.ok) throw new Error("HTTP " + r.status);
     const uni = chonUniverse(await r.json(), UNIVERSE_TOP_N);
     if (!uni.length) throw new Error("universe rỗng");
+    luuUniverseCache(UNIVERSE_CACHE_PATH, uni);
     return uni;
   } catch (e) {
     console.log(`  ⚠ không lấy được universe tự động (${e.message}) → dùng danh sách dự phòng`);
+    if (cacheCu) return cacheCu;
     return COINS_DU_PHONG.slice();
   }
 }
@@ -157,6 +174,17 @@ async function main() {
     console.log(`  ⚠ liq-feed lỗi (${String(e.message || e).slice(0, 80)}) — engine chạy không dongTien`);
   }
 
+  /* H3: bọc fetchKlines trong vm bằng cache file 4h/1h — trạm chạy process mới
+   * mỗi vòng nên cache RAM trong engine vô dụng. Nạp 1 lần/vòng, lưu cuối vòng. */
+  const klineCache = napKlineCache(KLINE_CACHE_PATH);
+  try {
+    sandbox.__fetchKlinesGoc = get("fetchKlines");
+    sandbox.__klineCacheFetch = klineCacheFetch(klineCache, sandbox.__fetchKlinesGoc);
+    vm.runInContext("fetchKlines = __klineCacheFetch;", ctx);
+  } catch (e) {
+    console.log(`  ⚠ không bọc được cache nến (${String(e.message || e).slice(0, 80)}) — quét không cache`);
+  }
+
   const phanTichCoin = get("phanTichCoin");
   const JOURNAL = get("JOURNAL");
   const thongKeJournal = get("thongKeJournal");
@@ -189,10 +217,17 @@ async function main() {
   // P1-2: phân tích song song theo nhóm (tối đa SONG_SONG_TOI_DA coin/lượt) — chỉ bước
   // mạng (phanTichCoin) chạy song song; ghi nhận + bestSetup vẫn chạy tuần tự theo
   // thứ tự COINS để giữ nguyên thứ tự tomTat/journal và cách phá tie của bestSetup.
+  /* H7: tính DataHub.stats() 1 lần/vòng rồi truyền vào mọi phanTichCoin
+   * (trạm không có FlowDB nên fw30 để null — engine tự bỏ qua nhánh đó). */
+  let ctxQuet = null;
+  try {
+    ctxQuet = vm.runInContext("(function () { try { if (typeof DataHub !== \"undefined\" && DataHub.isRunning()) return { fw30: null, stats: DataHub.stats() }; } catch (e) {} return null; })()", ctx);
+  } catch { ctxQuet = null; }
   const ketQua = await chaySongSong(COINS, async (coin) => {
-    try { return { coin, kq: await phanTichCoin(coin) }; }
+    try { return { coin, kq: await phanTichCoin(coin, ctxQuet) }; }
     catch (e) { return { coin, loi: e }; }
   }, SONG_SONG_TOI_DA);
+  luuKlineCache(KLINE_CACHE_PATH, klineCache); // H3: lưu cache nến cuối vòng (best-effort)
   for (const { coin, kq, loi } of ketQua) {
     if (loi) {
       tomTat.push(`${coin}:LỖI`);

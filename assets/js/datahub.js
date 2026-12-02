@@ -632,6 +632,23 @@
    *   - Thanh lý: liqLong nhiều (long bị quét) = lực bán đã xả ⇒ +điểm nhẹ × 20
    * Trả về { score, soKhung, tuNgay, denNgay, chiTiet } hoặc null nếu chưa nạp được. */
   const HIST12_URL = "https://raw.githubusercontent.com/hayhahen-ui/Trade.2026/data/data/flow-history-12h.json";
+  const HIST12_DELTA_URL = "https://raw.githubusercontent.com/hayhahen-ui/Trade.2026/data/data/flow-history-12h-delta.json";
+  // H9: cache localStorage + delta — trình duyệt đã có dữ liệu tới mốc `since`
+  // chỉ tải delta (vài chục bản ghi) thay vì tải lại toàn bộ file ~800KB.
+  const HIST12_LS_KEY = "dh_hist12_v1";
+  function docHist12LS() {
+    try {
+      const o = JSON.parse(localStorage.getItem(HIST12_LS_KEY) || "null");
+      if (!o || !Array.isArray(o.data) || !o.data.length || typeof o.maxW !== "number") return null;
+      return o;
+    } catch (e) { return null; }
+  }
+  function luuHist12LS(data) {
+    try {
+      const maxW = data.reduce((m, r) => Math.max(m, +r.w || 0), 0);
+      localStorage.setItem(HIST12_LS_KEY, JSON.stringify({ v: 1, maxW, data }));
+    } catch (e) {} // hết quota / private mode → bỏ qua, lần sau tải full
+  }
   // B-05: sau lỗi, chờ 3s mới thử lại (tránh lặp chặt khi engine gọi 15 lần/vòng quét).
   const HIST12_THU_LAI_SAU_MS = 3000;
   const hist12 = { data: null, meta: null, dangTai: false, loi: null, promise: null, loiTs: 0 };
@@ -642,12 +659,37 @@
     hist12.dangTai = true;
     hist12.promise = (async () => {
       try {
+        /* H9: thử delta trước — chỉ khi cache localStorage đã tới mốc since. */
+        const cached = docHist12LS();
+        if (cached) {
+          try {
+            const rd = await fetch(HIST12_DELTA_URL, { signal: AbortSignal.timeout(15000) });
+            if (rd.ok) {
+              const dj = await rd.json();
+              const since = +((dj && dj.meta && dj.meta.since) || 0);
+              const drows = (dj && dj.data) || [];
+              if (cached.maxW >= since) {
+                const have = new Set(cached.data.map((x) => x.coin + "|" + x.w));
+                const merged = cached.data.slice();
+                for (const row of drows) if (!have.has(row.coin + "|" + row.w)) merged.push(row);
+                merged.sort((a, b) => b.w - a.w);
+                hist12.data = merged;
+                hist12.meta = (dj && dj.meta) || {};
+                hist12.loi = null; hist12.loiTs = 0;
+                luuHist12LS(merged);
+                hist12.dangTai = false;
+                return hist12.data;
+              }
+            }
+          } catch (e) { /* delta lỗi/thiếu → rơi về tải full bên dưới */ }
+        }
         const r = await fetch(HIST12_URL, { signal: AbortSignal.timeout(25000) });
         if (!r.ok) throw new Error("HTTP " + r.status);
         const j = await r.json();
         hist12.data = ((j && j.data) || []).slice().sort((a, b) => b.w - a.w);
         hist12.meta = (j && j.meta) || {};
         hist12.loi = null; hist12.loiTs = 0;
+        luuHist12LS(hist12.data);
       } catch (e) {
         hist12.loi = String(e && e.message || e); hist12.meta = {};
         // B-05: xóa cache rỗng + promise để lần gọi sau thử lại (trước đây data=[] khóa chết).

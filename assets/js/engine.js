@@ -29,11 +29,33 @@ function nenDaDong(nen) {
   return nen.length > 1 ? nen.slice(0, -1) : nen;
 }
 
-async function phanTichCoin(coin) {
-  // 1) Tải nến 3 khung song song
+/* H3: cache nến 4h/1h trong RAM — trình duyệt quét lại mỗi 3' trong cùng phiên.
+ * Quy tắc đúng đắn: hetHan = openTime nến cuối (forming) + độ dài khung; trước
+ * hetHan tập nến ĐÃ ĐÓNG không đổi. 15m KHÔNG cache (trigger cần nến tươi + `gia`
+ * lấy từ close nến 15m forming). Nến forming trong mảng cache có close cũ —
+ * vô hại vì B-06 đã bỏ nến forming khỏi mọi đầu vào cấu trúc 4h/1h. */
+const KLINE_CACHE = new Map(); // "COIN|interval|limit" -> { nen, hetHan }
+const KLINE_CACHE_MS = { "4h": 4 * 3600e3, "1h": 3600e3 };
+async function layNen(coin, interval, limit) {
+  const ms = KLINE_CACHE_MS[interval];
+  if (!ms) return fetchKlines(coin, interval, limit);
+  const k = coin + "|" + interval + "|" + (limit || 260);
+  const e = KLINE_CACHE.get(k);
+  if (e && Date.now() < e.hetHan) return e.nen.slice(); // copy nông: engine không được sửa mảng cache
+  const nen = await fetchKlines(coin, interval, limit);
+  if (Array.isArray(nen) && nen.length) {
+    const last = nen[nen.length - 1];
+    if (last && typeof last.openTime === "number") KLINE_CACHE.set(k, { nen, hetHan: last.openTime + ms });
+  }
+  return nen;
+}
+
+async function phanTichCoin(coin, ctx) {
+  // 1) Tải nến 3 khung song song — H3: 4h/1h dùng cache, 15m luôn tươi.
+  // H7: ctx (tính 1 lần/vòng quét) mang fw30 + stats; không có thì tự tính như cũ.
   const [c4h, c1h, c15] = await Promise.all([
-    fetchKlines(coin, TIMEFRAMES.HTF.binance, TIMEFRAMES.HTF.limit),
-    fetchKlines(coin, TIMEFRAMES.MTF.binance, TIMEFRAMES.MTF.limit),
+    layNen(coin, TIMEFRAMES.HTF.binance, TIMEFRAMES.HTF.limit),
+    layNen(coin, TIMEFRAMES.MTF.binance, TIMEFRAMES.MTF.limit),
     fetchKlines(coin, TIMEFRAMES.LTF.binance, TIMEFRAMES.LTF.limit),
   ]);
   if (!c15.length || !c1h.length || !c4h.length) throw new Error("Thiếu dữ liệu nến");
@@ -268,10 +290,10 @@ const choch1h = sweep1h ? timChoCh(c1hD, ct1h, sweep1h, TIMEFRAMES.MTF.swingL) :
       try {
         if (window.FlowDB && typeof FlowDB.init === "function") {
           await FlowDB.init();
-          const fw30 = await FlowDB.flowWindow(30);
+          const fw30 = (ctx && ctx.fw30) ? ctx.fw30 : await FlowDB.flowWindow(30);
           const pc = fw30.perCoin[coin];
           if (pc && pc.count >= 3) {
-            fs = await FlowDB.flowScore(coin);
+            fs = await FlowDB.flowScore(coin, fw30);
             nguonDiem = "master";
           }
         }
@@ -284,7 +306,7 @@ const choch1h = sweep1h ? timChoCh(c1hD, ct1h, sweep1h, TIMEFRAMES.MTF.swingL) :
           if (typeof DataHub.flowScore12h === "function") ls12h = DataHub.flowScore12h(coin, 5);
         }
       } catch (e3) {}
-      const st = DataHub.stats();
+      const st = (ctx && ctx.stats) ? ctx.stats : DataHub.stats();
       const cs = st?.coinStats?.[coin] || null;
       const tl = window.DataHubBridge ? DataHubBridge.thanhLyGanDay(coin, 15) : null;
       const dhGia = DataHub.prices()?.[coin]?.gia ?? null;

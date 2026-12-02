@@ -476,10 +476,11 @@ _gomBucket: function (o) {
     },
 
     /* Điểm dòng tiền −100..+100 — cùng công thức DataHub (30'): 70% flow + 30% liq */
-    flowScore: function (coin) {
+    // H7: fw30 truyền sẵn (tính 1 lần/vòng quét) thì dùng luôn, khỏi chạy flowWindow(30) lại.
+    flowScore: function (coin, fw30) {
       coin = String(coin || "").toUpperCase();
       var self = this;
-      return self.flowWindow(30).then(function (fw) {
+      return (fw30 ? Promise.resolve(fw30) : self.flowWindow(30)).then(function (fw) {
         var c = fw.perCoin[coin];
         if (!c) return 0;
         var flow = (c.buy + c.sell) ? ((c.buy - c.sell) / (c.buy + c.sell)) * 70 : 0;

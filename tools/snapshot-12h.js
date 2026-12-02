@@ -62,12 +62,17 @@ function main() {
   catch { /* file chưa có: tạo mới */ }
   if (!Array.isArray(payload.data)) payload.data = [];
   const have = new Set(payload.data.map((r) => r.coin + "|" + r.w));
+  /* H9: `since` = mốc w lớn nhất đã có TRƯỚC vòng này — delta chỉ có ích cho
+   * trình duyệt nào đã có dữ liệu tới mốc này (cache cũ hơn thì tải full). */
+  const since = payload.data.reduce((m, r) => Math.max(m, +r.w || 0), 0);
   let them = 0;
+  const moi = [];
   for (const coin of Object.keys(agg).sort()) {
     if (have.has(coin + "|" + w)) { console.log(`[snapshot-12h] ${coin} đã có — bỏ qua`); continue; }
     const r = agg[coin];
     for (const k of ["whaleMua", "whaleBan", "liqLong", "liqShort"]) r[k] = Math.round(r[k]);
     payload.data.push(r);
+    moi.push(r);
     them++;
   }
   payload.data.sort((a, b) => a.w - b.w || (a.coin < b.coin ? -1 : 1));
@@ -82,6 +87,16 @@ function main() {
   fs.renameSync(tmp, OUT);
   const bytes = fs.statSync(OUT).size;
   console.log(`[snapshot-12h] +${them} bản ghi → ${payload.data.length} bản ghi (${(bytes / 1024).toFixed(0)} KB)`);
+  /* H9: ghi file delta (chỉ bản ghi mới của vòng này) để trình duyệt đã có dữ
+   * liệu cũ chỉ tải delta thay vì tải lại toàn bộ file ~800KB. */
+  if (them > 0) {
+    const DELTA_OUT = process.env.SNAP_DELTA_OUT || path.join(ROOT, "data", "flow-history-12h-delta.json");
+    const delta = { meta: { since, window: "12h", tz: "GMT+7", capNhat: new Date(now).toLocaleString("vi-VN", { timeZone: "Asia/Ho_Chi_Minh" }), banGhi: moi.length }, data: moi };
+    const dtmp = DELTA_OUT + ".tmp";
+    fs.writeFileSync(dtmp, JSON.stringify(delta));
+    fs.renameSync(dtmp, DELTA_OUT);
+    console.log(`[snapshot-12h] delta: ${moi.length} bản ghi (since ${new Date(since).toLocaleString("vi-VN", { timeZone: "Asia/Ho_Chi_Minh" })})`);
+  }
   if (bytes >= MAX_BYTES) {
     console.log("STORAGE_WARN: file lịch sử 12h đã lớn — KHÔNG tự xóa, chờ user quyết định");
   }

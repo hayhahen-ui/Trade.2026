@@ -44,9 +44,9 @@ function dieuHuong() {
 
 /* ---------- Vòng quét tín hiệu ---------- */
 let DANG_QUET = false;
-async function quetCoin(coin, veLai = false) {
+async function quetCoin(coin, veLai = false, ctx) {
   try {
-    const kq = await phanTichCoin(coin);
+    const kq = await phanTichCoin(coin, ctx);
     capNhatSigChip(kq);
     if (SCREEN_HIENTAI === "tinhieu") veTheTinHieu(kq);
     if (SCREEN_HIENTAI === "bieudo" && coin === CHART_COIN) { vePanelSMC(kq); veCanvasSMC(kq); }
@@ -68,8 +68,22 @@ async function quetTatCa(force = false) {
     // tuần tự + nghỉ 350ms/coin. quetCoin đã tự bắt lỗi từng coin (trả null) nên 1 coin
     // lỗi không hỏng cả vòng; PAPER_BOT.tick() vẫn chạy sau khi đủ tín hiệu.
     const coins = [...new Set([...SETTINGS.watchlist, ...danhSachCoinTinHieu()])];
+    /* H7: tính FlowDB.flowWindow(30) + DataHub.stats() 1 lần/vòng quét rồi
+     * truyền vào mọi phanTichCoin (trước đây mỗi coin tính lại 1 lần).
+     * Tính lỗi → ctx null, mỗi coin tự tính như cũ (không đổi kết quả). */
+    let ctxQuet = null;
+    try {
+      if (window.DataHub && DataHub.isRunning()) {
+        if (window.FlowDB && typeof FlowDB.init === "function") {
+          await FlowDB.init();
+          ctxQuet = { fw30: await FlowDB.flowWindow(30), stats: DataHub.stats() };
+        } else {
+          ctxQuet = { fw30: null, stats: DataHub.stats() };
+        }
+      }
+    } catch (e) { ctxQuet = null; }
     for (let i = 0; i < coins.length; i += QUET_SONG_SONG) {
-      await Promise.allSettled(coins.slice(i, i + QUET_SONG_SONG).map((coin) => quetCoin(coin)));
+      await Promise.allSettled(coins.slice(i, i + QUET_SONG_SONG).map((coin) => quetCoin(coin, false, ctxQuet)));
     }
     // v2.11.0: quét cả coin user thêm trên màn hình Tín hiệu (ngoài watchlist trạm)
     // sau khi có đủ tín hiệu → cho bot quét
