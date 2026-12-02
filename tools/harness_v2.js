@@ -508,7 +508,9 @@ const _p9 = (async () => {
   const m1 = await FDB.mergeTram(payloadTram);
   ok(m1.whales === 2 && m1.liqs === 1, "mergeTram lần 1: bung 2 whales + 1 liq vào DB");
   const wSauMerge = await FDB.recentWhales({ limit: 10 });
-  ok(wSauMerge.some(x => x.id === "okx-1" && x.san === "OKX") && wSauMerge.some(x => x.id === "hl-1"),
+  // Phase 1 B-01: mergeTram chuẩn hóa id bare của trạm cũ về dạng có prefix coin
+  // (okx-1 + BNB → okx-BNB-1; hl-1 + BTC → hl-BTC-1) trước khi ghi DB.
+  ok(wSauMerge.some(x => x.id === "okx-BNB-1" && x.san === "OKX") && wSauMerge.some(x => x.id === "hl-BTC-1"),
     "lệnh trạm OKX/Hyperliquid đọc được từ DB (bung ngược ra web)");
   const m2 = await FDB.mergeTram(payloadTram);
   ok(m2.whales === 0 && m2.liqs === 0, "mergeTram lần 2: khử trùng — không ghi trùng");

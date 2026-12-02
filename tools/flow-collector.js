@@ -60,6 +60,8 @@ function danhDauDungGhi(lyDo) {
  * Promise.all rồi mới sang nhóm sau. Kết quả giữ đúng thứ tự items. fn KHÔNG được
  * reject (tự bắt lỗi, trả kết quả/lỗi trong giá trị) để 1 item lỗi không hỏng cả nhóm. */
 const SONG_SONG_TOI_DA = 5; // số coin chạy đồng thời mỗi lượt (mỗi coin 1 fetch OKX/HL)
+// B-09: số trang tối đa mỗi coin mỗi vòng (100 trade/trang → 1000 trade/coin/vòng)
+const MAX_TRANG = 10;
 async function chaySongSong(items, fn, gioiHan) {
   const kq = [];
   for (let i = 0; i < items.length; i += gioiHan) {
@@ -73,22 +75,43 @@ async function okxTrades(st) {
   // vào kho theo thứ tự COINS — giữ nguyên thứ tự st.whales/st.last như quét tuần tự.
   const ketQua = await chaySongSong(COINS, async (coin) => {
     try {
-      const d = await jget(`https://www.okx.com/api/v5/market/trades?instId=${coin}-USDT-SWAP&limit=100`);
-      const last = st.last["okxT" + coin] || "0";
-      let maxId = last;
+      // B-09: paging theo cursor after (OKX trả mới→cũ): lấy tới MAX_TRANG
+      // trang (1000 trade/coin/vòng) để không bỏ sót khi >100 trade lớn/15'.
+      // B-04: so tradeId bằng SỐ (Number), không bằng chuỗi.
+      const lastN = Number(st.last["okxT" + coin] || 0) || 0;
+      let maxId = lastN;
       const rows = [];
-      for (const t of (d.data || [])) {
-        if (String(t.tradeId) <= last) continue;
-        if (String(t.tradeId) > maxId) maxId = String(t.tradeId);
-        const price = num(t.px), qty = num(t.sz), usd = price * qty;
-        if (usd < NGUONG) continue;
-        rows.push({
-          id: `okx-${t.tradeId}`, san: "OKX", coin,
-          price, qty, usd: Math.round(usd),
-          side: String(t.side).toUpperCase() === "SELL" ? "SELL" : "BUY",
-          ts: num(t.ts) || Date.now(),
-        });
+      const thay = new Set();
+      let after = null;
+      for (let trang = 0; trang < MAX_TRANG; trang++) {
+        const url = `https://www.okx.com/api/v5/market/trades?instId=${coin}-USDT-SWAP&limit=100` + (after ? `&after=${after}` : "");
+        const d = await jget(url);
+        const data = d.data || [];
+        if (!data.length) break;
+        let nhoNhat = null, gapLast = false;
+        for (const t of data) {
+          const tid = Number(t.tradeId);
+          if (!Number.isFinite(tid)) continue;
+          if (tid <= lastN) { gapLast = true; continue; }
+          if (thay.has(tid)) continue;
+          thay.add(tid);
+          if (tid > maxId) maxId = tid;
+          if (nhoNhat === null || tid < nhoNhat) nhoNhat = tid;
+          const price = num(t.px), qty = num(t.sz), usd = price * qty;
+          if (usd < NGUONG) continue;
+          rows.push({
+            id: `okx-${coin}-${t.tradeId}`, san: "OKX", coin,
+            price, qty, usd: Math.round(usd),
+            side: String(t.side).toUpperCase() === "SELL" ? "SELL" : "BUY",
+            ts: num(t.ts) || Date.now(),
+          });
+        }
+        // Trang chưa đầy, đã chạm mốc last, hoặc không còn trade mới → dừng.
+        if (data.length < 100 || gapLast || nhoNhat === null) break;
+        if (String(nhoNhat) === after) break; // cursor không tiến → tránh lặp vô hạn
+        after = String(nhoNhat);
       }
+      rows.reverse(); // OKX trả mới→cũ; đảo lại để kho/payload giữ cũ→mới
       return { coin, rows, maxId };
     } catch (e) { console.log(`  ⚠ OKX trades ${coin}: ${e.message.slice(0, 80)}`); return { coin, rows: [], maxId: null }; }
   }, SONG_SONG_TOI_DA);
@@ -119,7 +142,7 @@ async function hlTrades(st) {
         const price = num(t.px), qty = num(t.sz), usd = price * qty;
         if (usd < NGUONG) continue;
         rows.push({
-          id: `hl-${t.hash || t.tid || t.time}-${t.sz}`, san: "HYPERLIQUID", coin,
+          id: `hl-${coin}-${t.hash || t.tid || t.time}-${t.sz}`, san: "HYPERLIQUID", coin,
           price, qty, usd: Math.round(usd),
           side: t.side === "B" ? "BUY" : "SELL",
           ts: num(t.time) || Date.now(),
@@ -141,24 +164,45 @@ async function okxLiqs(st) {
   // vào kho theo thứ tự COINS — giữ nguyên thứ tự st.liqs/st.last như quét tuần tự.
   const ketQua = await chaySongSong(COINS, async (coin) => {
     try {
-      const d = await jget(`https://www.okx.com/api/v5/public/liquidation-orders?instType=SWAP&uly=${coin}-USDT&state=filled&limit=100`);
+      // B-09: paging theo cursor after (OKX liquidation-orders trả mới→cũ,
+      // after = mốc ts): lấy tới MAX_TRANG trang (1000 thanh lý/coin/vòng).
+      // Lưu ý: after là mốc ts — nếu nhiều thanh lý cùng 1 ms ở biên trang,
+      // trang sau có thể bỏ sót vài dòng biên (hiếm; vẫn hơn hẳn giới hạn 100).
       const last = st.last["okxL" + coin] || 0;
       let maxTs = last;
       const rows = [];
-      for (const g of (d.data || [])) {
-        for (const x of (g.details || [])) {
-          const ts = num(x.ts);
-          if (ts <= last) continue;
-          if (ts > maxTs) maxTs = ts;
-          const price = num(x.bkPx), qty = num(x.sz), usd = price * qty;
-          rows.push({
-            id: `okxl-${x.ts}-${coin}-${x.sz}`, san: "OKX", coin,
-            price, qty, usd: Math.round(usd),
-            huong: String(x.side).toUpperCase() === "SELL" ? "LONG" : "SHORT",
-            ts: ts || Date.now(),
-          });
+      const thay = new Set();
+      let after = null;
+      for (let trang = 0; trang < MAX_TRANG; trang++) {
+        const url = `https://www.okx.com/api/v5/public/liquidation-orders?instType=SWAP&uly=${coin}-USDT&state=filled&limit=100` + (after ? `&after=${after}` : "");
+        const d = await jget(url);
+        const data = d.data || [];
+        if (!data.length) break;
+        let nhoNhat = null, gapLast = false;
+        for (const g of data) {
+          for (const x of (g.details || [])) {
+            const ts = num(x.ts);
+            if (ts <= last) { gapLast = true; continue; }
+            const id = `okxl-${x.ts}-${coin}-${x.sz}`;
+            if (thay.has(id)) continue;
+            thay.add(id);
+            if (ts > maxTs) maxTs = ts;
+            if (nhoNhat === null || ts < nhoNhat) nhoNhat = ts;
+            const price = num(x.bkPx), qty = num(x.sz), usd = price * qty;
+            rows.push({
+              id, san: "OKX", coin,
+              price, qty, usd: Math.round(usd),
+              huong: String(x.side).toUpperCase() === "SELL" ? "LONG" : "SHORT",
+              ts: ts || Date.now(),
+            });
+          }
         }
+        // Trang chưa đầy, đã chạm mốc last, hoặc không còn dòng mới → dừng.
+        if (data.length < 100 || gapLast || nhoNhat === null) break;
+        if (String(nhoNhat) === after) break; // cursor không tiến → tránh lặp vô hạn
+        after = String(nhoNhat);
       }
+      rows.reverse(); // OKX trả mới→cũ; đảo lại để kho/payload giữ cũ→mới
       return { coin, rows, maxTs };
     } catch (e) { console.log(`  ⚠ OKX liq ${coin}: ${e.message.slice(0, 80)}`); return { coin, rows: [], maxTs: null }; }
   }, SONG_SONG_TOI_DA);
@@ -230,4 +274,8 @@ async function main() {
   }
   console.log(`  mới: ${w1 + w2} lệnh lớn, ${l1} thanh lý | kho: ${st.whales.length}W/${st.liqs.length}L | ${sbGhi} | ${(Date.now() - t0) / 1000 | 0}s`);
 }
-main().catch((e) => { console.error("[flow-247] FAIL:", e.message); process.exit(1); });
+// B-04/B-09: chỉ chạy main() khi gọi trực tiếp (node tools/flow-collector.js);
+// khi require() từ test thì chỉ nạp hàm, không chạy vòng cron.
+if (require.main === module) main().catch((e) => { console.error("[flow-247] FAIL:", e.message); process.exit(1); });
+
+module.exports = { jget, num, napStore, luuStore, chaySongSong, okxTrades, hlTrades, okxLiqs, main, COINS, NGUONG, SONG_SONG_TOI_DA, MAX_TRANG };

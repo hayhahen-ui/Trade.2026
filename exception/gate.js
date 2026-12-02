@@ -47,22 +47,30 @@ function candleMetrics(candles, opts) {
 function evaluateSync(seriesByCoin, cfg) {
   const minCoins = cfg.minCoins || 3;
   const rows = [];
-  let lastTs = null;
   for (const [coin, candles] of Object.entries(seriesByCoin)) {
     const m = candleMetrics(candles, cfg);
     if (!m) continue; // insufficient history for this coin
-    if (lastTs === null) lastTs = m.ts;
     rows.push({ coin, ...m });
   }
   if (rows.length < minCoins) {
     return { fire: false, reason: "insufficient-history", rows, aligned: true };
   }
-  // all judged candles must be the same candle (aligned bars)
-  if (rows.some((r) => r.ts !== lastTs)) {
-    return { fire: false, reason: "misaligned-bars", rows, aligned: false };
+  // B-07: mốc tham chiếu = ts chung của NHIỀU coin nhất (hòa → mốc mới nhất);
+  // coin nào nến cũ hơn mốc đó thì loại khỏi phép tính nến này, không chặn
+  // cả nhóm. Chỉ trả misaligned-bars khi < minCoins coin cùng mốc.
+  const dem = new Map();
+  for (const r of rows) dem.set(r.ts, (dem.get(r.ts) || 0) + 1);
+  let refTs = 0, refN = 0;
+  for (const [ts, n] of dem) {
+    if (n > refN || (n === refN && ts > refTs)) { refTs = ts; refN = n; }
   }
-  const ups = rows.filter((r) => r.chgPct >= cfg.chgPct);
-  const downs = rows.filter((r) => r.chgPct <= -cfg.chgPct);
+  const aligned = rows.filter((r) => r.ts === refTs);
+  const loaiBo = rows.filter((r) => r.ts !== refTs).map((r) => r.coin);
+  if (aligned.length < minCoins) {
+    return { fire: false, reason: "misaligned-bars", rows, aligned: false, excluded: loaiBo };
+  }
+  const ups = aligned.filter((r) => r.chgPct >= cfg.chgPct);
+  const downs = aligned.filter((r) => r.chgPct <= -cfg.chgPct);
   let dir = 0;
   let sync = [];
   if (ups.length >= minCoins || downs.length >= minCoins) {
@@ -75,7 +83,7 @@ function evaluateSync(seriesByCoin, cfg) {
       sync = dir === 1 ? ups : downs;
     }
   }
-  if (!dir) return { fire: false, reason: "no-sync", rows, aligned: true };
+  if (!dir) return { fire: false, reason: "no-sync", rows, aligned: loaiBo.length === 0, excluded: loaiBo };
   const spike = sync.filter((r) => r.volX >= cfg.volSpikeX);
   const strong = spike.length >= (cfg.minSpikeCoins || 1);
   const fire = cfg.requireVolSpike ? strong : true;
@@ -88,7 +96,8 @@ function evaluateSync(seriesByCoin, cfg) {
     spikeCount: spike.length,
     strong,
     rows,
-    aligned: true,
+    aligned: loaiBo.length === 0,
+    excluded: loaiBo,
   };
 }
 

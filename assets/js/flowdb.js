@@ -18,7 +18,7 @@
   "use strict";
 
   var DB_NAME = "trade2026-flow";
-  var DB_VER = 1;
+  var DB_VER = 2; // B-02: +1 cho unique index "byId" trên id (whales/liqs)
   var RETENTION_MS = 7 * 24 * 3600e3;   // giữ 7 ngày
   var FLUSH_MS = 2000;                   // gom ghi mỗi 2 giây
   var BUCKET_MS = 60e3;                  // bucket theo phút
@@ -57,6 +57,27 @@
     };
   })();
 
+  // B-01: id mới có dạng <tienTo>-<COIN>-<phanConLai> (vd "okx-BTC-123456");
+  // id cũ (trước Phase 1) không có <COIN> (vd "okx-123456").
+  var ID_MOI_RE = /^(bn|okx|by|hl)-[A-Z0-9]{2,10}-/;
+  var ID_TIEN_TO_RE = /^(bn|okx|by|hl)-(.+)$/;
+  // Chuẩn hóa id cũ về dạng mới bằng coin của chính bản ghi — file trạm cũ
+  // merge lại sau nâng cấp vẫn khử trùng được với id mới.
+  function chuanHoaId(id, coin) {
+    if (typeof id !== "string" || !coin) return id;
+    if (ID_MOI_RE.test(id)) return id; // đã là dạng mới
+    var m = ID_TIEN_TO_RE.exec(id);
+    if (!m) return id; // id lạ (vd liq đã có coin) — giữ nguyên
+    return m[1] + "-" + String(coin).toUpperCase() + "-" + m[2];
+  }
+  // Dạng bare (cũ) của một id mới — để khử trùng với tập id còn giữ id cũ
+  // từ trước nâng cấp (vd "okx-BTC-123456" → "okx-123456").
+  function idCu(id) {
+    if (typeof id !== "string") return null;
+    var m = /^(bn|okx|by|hl)-[A-Z0-9]{2,10}-(.+)$/.exec(id);
+    return m ? m[1] + "-" + m[2] : null;
+  }
+
   var ALERT = {
     burstUsd: 1e6, burstN: 3, burstMin: 5,   // ≥3 lệnh cùng chiều, tổng ≥$1M / 5'
     flipUsd: 3e5, flipMin: 15,                // net 15' đảo dấu, biên ≥$300K
@@ -84,6 +105,26 @@
         mk("liqs",   { keyPath: "_id", autoIncrement: true }, "ts");
         mk("buckets",{ keyPath: "k" }, "t");
         mk("alerts", { keyPath: "_id", autoIncrement: true }, "ts");
+        // B-02: unique index trên id (whales/liqs) — chống trùng station event
+        // ngay tại DB. Nâng cấp từ v1: dọn bản ghi trùng id TRƯỚC rồi mới
+        // tạo index (index unique sẽ lỗi nếu còn trùng).
+        if (ev.oldVersion < 2) {
+          ["whales", "liqs"].forEach(function (name) {
+            var st = ev.target.transaction.objectStore(name);
+            var thay = new Set();
+            var cur = st.openCursor();
+            cur.onsuccess = function (e2) {
+              var c = e2.target.result;
+              if (!c) { st.createIndex("byId", "id", { unique: true }); return; }
+              var v = c.value;
+              if (v && v.id != null) {
+                if (thay.has(v.id)) c.delete();
+                else thay.add(v.id);
+              }
+              c.continue();
+            };
+          });
+        }
       };
       rq.onsuccess = function (ev) {
         var d = ev.target.result;
@@ -94,7 +135,11 @@
                 var tx = d.transaction(store, "readwrite");
                 var q2 = tx.objectStore(store).put(obj);
                 q2.onsuccess = function () { res(true); };
-                q2.onerror = function () { rej(q2.error); };
+                q2.onerror = function () {
+                  // B-02: trùng id (unique index "byId") → coi như đã có, không lỗi
+                  if (q2.error && q2.error.name === "ConstraintError") res(false);
+                  else rej(q2.error);
+                };
               } catch (e) { rej(e); }
             });
           },
@@ -176,6 +221,11 @@
       put: function (store, obj) {
         var k = keyOf(store);
         if (obj[k] == null) obj[k] = store === "buckets" ? obj.k : seq++;
+        // B-02: unique trên id (whales/liqs) — trùng id khác _id → đã có, bỏ qua
+        if ((store === "whales" || store === "liqs") && obj.id != null) {
+          var dup = S[store].findIndex(function (x) { return x.id === obj.id && x[k] !== obj[k]; });
+          if (dup >= 0) return Promise.resolve(false);
+        }
         var i = S[store].findIndex(function (x) { return x[k] === obj[k]; });
         if (i >= 0) S[store][i] = Object.assign({}, obj);
         else S[store].push(Object.assign({}, obj));
@@ -298,13 +348,19 @@
       var ls = Array.isArray(d && d.liqs) ? d.liqs : [];
       ws.forEach(function (t) {
         var o = self._chuanHoa(t, false);
-        if (!o || !o.id || FDB_IDS.has(o.id)) return;
+        if (!o || !o.id) return;
+        // B-01: chuẩn hóa id cũ về dạng mới + chặn cả dạng bare cũ trong tập
+        o.id = chuanHoaId(o.id, o.coin);
+        if (FDB_IDS.has(o.id) || FDB_IDS.has(idCu(o.id))) return;
         FDB_IDS.add(o.id); tw++;
         jobs.push(self._be.put("whales", o));
       });
       ls.forEach(function (l) {
         var o = self._chuanHoa(l, true);
-        if (!o || !o.id || FDB_IDS.has(o.id)) return;
+        if (!o || !o.id) return;
+        // B-01: chuẩn hóa id cũ về dạng mới + chặn cả dạng bare cũ trong tập
+        o.id = chuanHoaId(o.id, o.coin);
+        if (FDB_IDS.has(o.id) || FDB_IDS.has(idCu(o.id))) return;
         FDB_IDS.add(o.id); tl++;
         jobs.push(self._be.put("liqs", o));
       });
@@ -441,15 +497,18 @@
 
     _pushAlert: function (loai, coin, text) {
       var self = this;
+      // B-03: cờ tràn alert tách riêng (_hetAlert) — KHÔNG chạm _hetBoNho
+      // (cờ "kho đầy" của kiemTraKho); ghi flow phải sống qua mọi số alert.
+      if (self._hetAlert) return Promise.resolve(null);
       var key = loai + "|" + (coin || "") + "|" + (text || "").slice(0, 24);
       if (self._spam(key)) return Promise.resolve(null);
       var a = { ts: Date.now(), loai: loai, coin: coin || "", text: text };
       return self._be.put("alerts", a).then(function () {
         return self._be.count("alerts");
       }).then(function (n) {
-        if (n > ALERT.maxKeep) {
-          // KHÔNG tự xóa cảnh báo cũ (chính sách user): chỉ dừng ghi thêm
-          self._hetBoNho = self._hetBoNho || n > ALERT.maxKeep + 500;
+        if (n > ALERT.maxKeep + 500) {
+          // KHÔNG tự xóa cảnh báo cũ (chính sách user): chỉ dừng ghi alert thêm
+          self._hetAlert = true;
         }
       }).then(function () {
         self._onAlert.forEach(function (cb) { try { cb(a); } catch (e) {} });
@@ -547,7 +606,10 @@
         self._be.delOld("liqs", "ts", before),
         self._be.delOld("buckets", "t", before),
         self._be.delOld("alerts", "ts", before),
-      ]).then(function () { return self.kiemTraKho(); });
+      ]).then(function () {
+        self._hetAlert = false; // B-03: dọn xong → ghi alert lại được
+        return self.kiemTraKho();
+      });
     },
 
     trangThaiKho: function () {

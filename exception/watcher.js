@@ -130,8 +130,8 @@ function processTick(stateIn, series15, series1m, cfg, ctx) {
    * maxCatchupMin caps how old a bar may be to alert (1m: 10', 15m: 20').
    * Same-direction repeats inside the 45' cooldown stay blocked. */
   const evaluateBar = (bar, seriesByCoin) => {
-    const btc = seriesByCoin.BTC || [];
-    if (!btc.length) return;
+    // B-07: không chặn cả 3 coin vì 1 coin (BTC) thiếu nến — đánh giá theo
+    // từng coin: lấy hợp các mốc thời gian nến của MỌI coin.
     const barSec = bar === "15m" ? 900 : 60;
     const nowSec = Math.floor(nowMs / 1000);
     // Nen dang chay VAN DUOC cham (giua toc do canh bao) NHUNG khong duoc
@@ -142,27 +142,35 @@ function processTick(stateIn, series15, series1m, cfg, ctx) {
     let lastSeen = state.lastBarTs[bar] || 0;
     // Heal: watermark tung chay qua nen forming -> keo ve nen dong moi
     // nhat va GHI LAI, de nen do duoc xet khi no dong.
-    const lastClosedTs = btc.reduce((m, b) => (b.ts + barSec <= nowSec && b.ts > m ? b.ts : m), 0);
+    // B-07: lastClosedTs = mốc đóng mới nhất trên MỌI coin (không chỉ BTC).
+    const allTs = new Set();
+    let lastClosedTs = 0;
+    for (const arr of Object.values(seriesByCoin)) {
+      for (const b of arr || []) {
+        allTs.add(b.ts);
+        if (b.ts + barSec <= nowSec && b.ts > lastClosedTs) lastClosedTs = b.ts;
+      }
+    }
     if (lastSeen > lastClosedTs) { lastSeen = lastClosedTs; state.lastBarTs[bar] = lastClosedTs; }
-    const fresh = btc.filter((b) => b.ts > lastSeen);
+    const fresh = [...allTs].sort((a, b) => a - b).filter((ts) => ts > lastSeen);
     if (!fresh.length) return;
     const maxAgeMs = (bar === "15m" ? 20 : 10) * 60000;
-    for (const b of fresh) {
+    for (const bTs of fresh) {
       const cut = {};
-      for (const [coin, arr] of Object.entries(seriesByCoin)) cut[coin] = arr.filter((c) => c.ts <= b.ts);
+      for (const [coin, arr] of Object.entries(seriesByCoin)) cut[coin] = arr.filter((c) => c.ts <= bTs);
       const r = gate.evaluateSync(cut, gateCfg(cfg, bar));
       // Chi tien watermark khi nen DA DONG; nen forming duoc cham nhung
       // se duoc xet lai khi dong (xem ghi chu o dau evaluateBar).
-      if (b.ts + barSec <= nowSec) state.lastBarTs[bar] = b.ts;
+      if (bTs + barSec <= nowSec) state.lastBarTs[bar] = bTs;
       if (!r.fire) continue;
-      const tsMs = b.ts * 1000;
+      const tsMs = bTs * 1000;
       if (nowMs - tsMs > maxAgeMs) continue; // stale: never fire late
       const key = `${bar === "15m" ? "15m" : "1m-fast"}:${r.direction}`;
       if (!gate.cooldownAllows(state.lastFire, key, tsMs, cfg.gate.cooldownMin)) continue;
       state.lastFire[key] = tsMs;
       state.counters.alerts++;
       const alert = {
-        id: `E-${b.ts}-${key}`,
+        id: `E-${bTs}-${key}`,
         tsMs,
         bar,
         trigger: bar === "15m" ? "15m" : "1m-fast",

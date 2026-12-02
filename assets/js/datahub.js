@@ -169,7 +169,7 @@
       if (d.e === "aggTrade") {
         const coin = up(d.s).replace("USDT", "");
         const price = num(d.p), qty = num(d.q), usd = price * qty;
-        pushWhale({ id: `bn-${d.a}`, san: fallback ? "BINANCE" : "BINANCE-F", coin, price, qty, usd,
+        pushWhale({ id: `bn-${coin}-${d.a}`, san: fallback ? "BINANCE" : "BINANCE-F", coin, price, qty, usd,
                     side: d.m ? "SELL" : "BUY", ts: num(d.T) || now() });
       } else if (d.e === "24hrTicker") {
         const coin = up(d.s).replace("USDT", "");
@@ -224,7 +224,7 @@
         for (const d of m.data) {
           const coin = up(d.instId).split("-")[0];
           const price = num(d.px), qty = num(d.sz);
-          pushWhale({ id: `okx-${d.tradeId}`, san: "OKX", coin, price, qty, usd: price * qty,
+          pushWhale({ id: `okx-${coin}-${d.tradeId}`, san: "OKX", coin, price, qty, usd: price * qty,
                       side: up(d.side), ts: num(d.ts) || now() });
         }
       } else if (ch === "liquidation-orders") {
@@ -269,7 +269,7 @@
         for (const d of [].concat(m.data)) {
           const coin = up(d.s).replace("USDT", "");
           const price = num(d.p), qty = num(d.v);
-          pushWhale({ id: `by-${d.i}`, san: "BYBIT", coin, price, qty, usd: price * qty,
+          pushWhale({ id: `by-${coin}-${d.i}`, san: "BYBIT", coin, price, qty, usd: price * qty,
                       side: up(d.S), ts: num(d.T) || now() });
           // Giá dự phòng khi ticker Binance bị chặn theo vùng
           const cu = store.prices[coin];
@@ -311,7 +311,7 @@
       if (m.channel !== "trades" || !Array.isArray(m.data)) return;
       for (const d of m.data) {
         const coin = up(d.coin), price = num(d.px), qty = num(d.sz);
-        pushWhale({ id: `hl-${d.hash || d.tid || d.time}-${qty}`, san: "HYPERLIQUID", coin, price, qty,
+        pushWhale({ id: `hl-${coin}-${d.hash || d.tid || d.time}-${qty}`, san: "HYPERLIQUID", coin, price, qty,
                     usd: price * qty, side: d.side === "B" ? "BUY" : "SELL", ts: num(d.time) || now() });
         const cu = store.prices[coin];
         if (!cu || cu.san === "HYPERLIQUID" || now() - cu.ts > 15000) pushPrice(coin, price, null, "HYPERLIQUID");
@@ -623,10 +623,13 @@
    *   - Thanh lý: liqLong nhiều (long bị quét) = lực bán đã xả ⇒ +điểm nhẹ × 20
    * Trả về { score, soKhung, tuNgay, denNgay, chiTiet } hoặc null nếu chưa nạp được. */
   const HIST12_URL = "https://raw.githubusercontent.com/hayhahen-ui/Trade.2026/data/data/flow-history-12h.json";
-  const hist12 = { data: null, meta: null, dangTai: false, loi: null, promise: null };
+  // B-05: sau lỗi, chờ 3s mới thử lại (tránh lặp chặt khi engine gọi 15 lần/vòng quét).
+  const HIST12_THU_LAI_SAU_MS = 3000;
+  const hist12 = { data: null, meta: null, dangTai: false, loi: null, promise: null, loiTs: 0 };
   async function taiLichSu12h() {
     if (hist12.data) return hist12.data;
     if (hist12.promise) return hist12.promise; // đang tải dở — dùng chung 1 fetch
+    if (hist12.loiTs && Date.now() - hist12.loiTs < HIST12_THU_LAI_SAU_MS) return []; // vừa lỗi — chờ, không fetch dồn
     hist12.dangTai = true;
     hist12.promise = (async () => {
       try {
@@ -635,9 +638,14 @@
         const j = await r.json();
         hist12.data = ((j && j.data) || []).slice().sort((a, b) => b.w - a.w);
         hist12.meta = (j && j.meta) || {};
-      } catch (e) { hist12.loi = String(e && e.message || e); hist12.data = []; hist12.meta = {}; }
+        hist12.loi = null; hist12.loiTs = 0;
+      } catch (e) {
+        hist12.loi = String(e && e.message || e); hist12.meta = {};
+        // B-05: xóa cache rỗng + promise để lần gọi sau thử lại (trước đây data=[] khóa chết).
+        hist12.data = null; hist12.promise = null; hist12.loiTs = Date.now();
+      }
       hist12.dangTai = false;
-      return hist12.data;
+      return hist12.data || [];
     })();
     return hist12.promise;
   }
