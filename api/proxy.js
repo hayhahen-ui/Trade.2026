@@ -49,11 +49,33 @@ module.exports = async (req, res) => {
       signal: ctrl.signal,
       headers: { "User-Agent": "Trade.2026-DataHub-Proxy/1.0" },
     });
-    const text = await r.text();
+    // M7 (02/12/2026): gioi han 2MB — doc theo stream, dung ngay khi vuot qua.
+    const MAX_BYTES = 2 * 1024 * 1024;
+    let text = "";
+    if (r.body) {
+      const reader = r.body.getReader();
+      const chunks = [];
+      let total = 0;
+      let quaGioiHan = false;
+      while (!quaGioiHan) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        total += value.byteLength;
+        if (total > MAX_BYTES) { quaGioiHan = true; break; }
+        chunks.push(value);
+      }
+      if (quaGioiHan) {
+        try { await reader.cancel(); } catch (e) {}
+        clearTimeout(timer);
+        res.status(413).json({ error: "Phan hoi vuot qua 2MB." });
+        return;
+      }
+      text = Buffer.concat(chunks).toString("utf8");
+    }
     clearTimeout(timer);
     res.status(r.status);
-    const ct = r.headers.get("content-type");
-    if (ct) res.setHeader("Content-Type", ct);
+    // H3 (02/12/2026): luon tra text/plain — khong de trinh duyet suy dien HTML tu nguon ngoai.
+    res.setHeader("Content-Type", "text/plain; charset=utf-8");
     res.send(text);
   } catch (e) {
     clearTimeout(timer);

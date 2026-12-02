@@ -1,5 +1,5 @@
 "use strict";
-/* tools/test-p0-kaizen.js - hoi quy P0 (K1 A7, K2 A6, K4 A3).
+/* tools/test-p0-kaizen.js - hoi quy P0 (K1 A7, K2 A6, K4 A3, K5 A5/A8/A9).
    Chay: node tools/test-p0-kaizen.js  (khong can server, khong ghi file)
    Nap assets/js/utils.js + assets/js/journal.js vao vm, giong tools/harness_v2.js. */
 const fs = require("fs");
@@ -37,7 +37,7 @@ function loadJournal() {
   });
   vm.runInContext(read("assets/js/utils.js"), ctx, { filename: "utils.js" });
   vm.runInContext(read("assets/js/journal.js"), ctx, { filename: "journal.js" });
-  vm.runInContext("globalThis.__P0__ = { JOURNAL, thongKeJournal, TRANG_THAI_JOURNAL, lamTron };", ctx);
+  vm.runInContext("globalThis.__P0__ = { JOURNAL, thongKeJournal, TRANG_THAI_JOURNAL, lamTron, chamDiemLenh };", ctx);
   return { api: ctx.__P0__, ls };
 }
 
@@ -137,6 +137,42 @@ console.log("[K4] A3 - RR luu tinh lai tu gia da lam tron");
     plan: planPepe, phase: "alert_ready", htf: { bias: "bullish" }, killzone: { ten: "London KZ" },
   }, "2026-12-02");
   ok(recGiay !== null && recGiay.rr === 1.8, "A3: ghiNhanGiay RR luu = 1.8", "rr=" + (recGiay && recGiay.rr));
+}
+
+console.log("[K5] A5/A8/A9 - bat bien dung cua chamDiemLenh");
+{
+  const { api } = loadJournal();
+  const cham = api.chamDiemLenh;
+  const nen = (o, h, l, c, t) => ({ openTime: t, open: o, high: h, low: l, close: c });
+  // A5: entry mo phong ngoai bracket => khong_hop_le (ca long lan short).
+  const k5a = cham([nen(100, 101, 99, 100.5, 1)], { side: "long", entry: 97, sl: 98, tp: 104 });
+  ok(k5a.ketQua === "khong_hop_le", "A5: long entry 97 < sl 98 => khong_hop_le", "ketQua=" + k5a.ketQua);
+  ok(k5a.r === null, "A5: khong_hop_le co r=null", "r=" + k5a.r);
+  const k5b = cham([nen(100, 101, 99, 100.5, 1)], { side: "short", entry: 103, sl: 102, tp: 96 });
+  ok(k5b.ketQua === "khong_hop_le", "A5: short entry 103 > sl 102 => khong_hop_le", "ketQua=" + k5b.ketQua);
+  // A8: gap qua SL => thua voi R <= -1 (khong phai -1).
+  const k8 = cham(
+    [nen(100, 101, 99, 100.5, 1), nen(96, 96.5, 95, 95.5, 2)],
+    { side: "long", entry: 100, sl: 98, tp: 104 }
+  );
+  ok(k8.ketQua === "thua", "A8: gap qua SL => thua", "ketQua=" + k8.ketQua);
+  ok(k8.r === -2, "A8: gap qua SL cho r = -2 (R <= -1, khong chan duoi)", "r=" + k8.r);
+  ok(k8.r < -1, "A8: r < -1", "r=" + k8.r);
+  ok(k8.netR < k8.r, "A8: netR < r (chi phi > 0)", "netR=" + k8.netR + " r=" + k8.r);
+  // Doi chung: cham SL binh thuong (khong gap) => r = -1 dung.
+  const k8c = cham(
+    [nen(100, 101, 97.5, 99, 1)],
+    { side: "long", entry: 100, sl: 98, tp: 104 }
+  );
+  ok(k8c.ketQua === "thua" && k8c.r === -1, "A8: cham SL binh thuong => r = -1", "r=" + k8c.r);
+  // A9: R thang tinh tu entry MO PHONG, khong phai rr ke hoach.
+  const k9 = cham(
+    [nen(100.5, 104.5, 100, 103, 1)],
+    { side: "long", entry: 100.5, sl: 98, tp: 104 }
+  );
+  ok(k9.ketQua === "thang", "A9: cham TP => thang", "ketQua=" + k9.ketQua);
+  ok(k9.r === 1.4, "A9: R thang = |TP - entry mo phong| / risk = 1.4, khong phai rr ke hoach 2", "r=" + k9.r);
+  ok(k9.netR === 1.34, "A9: netR = 1.34 (tru phi/truot)", "netR=" + k9.netR);
 }
 
 console.log(`\nP0 kaizen: ${pass} pass, ${fail} fail`);

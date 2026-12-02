@@ -43,9 +43,13 @@ module.exports = async (req, res) => {
   }
   let data = req.body;
   if (typeof data === "string") {
+    // M7 (02/12/2026): gioi han body 64KB truoc khi parse.
+    if (data.length > 64 * 1024) { res.status(413).json({ error: "Body vuot qua 64KB." }); return; }
     try { data = JSON.parse(data); } catch (e) { data = {}; }
   }
   const { provider, key, model, system, messages } = data || {};
+  // M7: gioi han ca khi Vercel da parse san body (tinh tren ban serialize lai).
+  if (Buffer.byteLength(JSON.stringify(data || {}), "utf8") > 64 * 1024) { res.status(413).json({ error: "Body vuot qua 64KB." }); return; }
   const T = TARGETS[provider];
   if (!T) { res.status(400).json({ error: "Provider không hỗ trợ qua proxy." }); return; }
   if (!key || !model) { res.status(400).json({ error: "Thiếu key hoặc model." }); return; }
@@ -59,7 +63,30 @@ module.exports = async (req, res) => {
       body: JSON.stringify(T.body({ model, system, messages })),
       signal: ctrl.signal,
     });
-    const text = await r.text();
+    // M7 (02/12/2026): gioi han phan hoi 1MB — doc theo stream, dung ngay khi vuot qua.
+    // (max_tokens giu 2048 nen phan hoi that chi ~vai chuc KB.)
+    const MAX_BYTES = 1 * 1024 * 1024;
+    let text = "";
+    if (r.body) {
+      const reader = r.body.getReader();
+      const chunks = [];
+      let total = 0;
+      let quaGioiHan = false;
+      while (!quaGioiHan) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        total += value.byteLength;
+        if (total > MAX_BYTES) { quaGioiHan = true; break; }
+        chunks.push(value);
+      }
+      if (quaGioiHan) {
+        try { await reader.cancel(); } catch (e) {}
+        clearTimeout(timer);
+        res.status(413).json({ error: "Phan hoi vuot qua 1MB." });
+        return;
+      }
+      text = Buffer.concat(chunks).toString("utf8");
+    }
     clearTimeout(timer);
     res.status(r.status);
     res.setHeader("Content-Type", "application/json");

@@ -265,6 +265,11 @@ const JOURNAL = {
  *    loại khỏi train.
  *  - giá nhảy qua SL (open nến sau vượt SL) → lỗ mô phỏng tính theo giá open,
  *    không phải SL.
+ * K5 (02/12/2026) - bat bien dung (da kiem chung bang probe + du lieu that):
+ * - A5: entry mo phong ngoai bracket [SL, TP] => khong_hop_le (khong phai "giaVao luon trong bracket").
+ * - A8: thua => R <= -1, KHONG chan duoi: gap qua SL cho r < -1 (vd r = -2); dung gia dinh r == -1.
+ * - A9: R thang tinh tu entry MO PHONG (open nen 1m dau sau tsVao), khong phai tu giaVaoKeHoach
+ *   hay rr luu (rr luu chi la ke hoach; 115/120 ban ghi co giaVao != giaVaoKeHoach).
  *  - mọi kết quả thắng/thua/hết hạn đều có netR = R ròng sau chi phí giả định
  *    nghiên cứu (phí 5bps + trượt giá 2bps mỗi chiều).
  * Trả về {ketQua, at, r, netR, mfeR, maeR, giaKT, ghiChu?}.
