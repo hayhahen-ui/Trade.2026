@@ -23,6 +23,12 @@ const PHASE_LABELS = {
   invalidated: "Setup bị vô hiệu",
 };
 
+/* B-06: bỏ nến forming (nến cuối chưa đóng) — mọi đầu vào cấu trúc chỉ dùng
+ * nến ĐÃ ĐÓNG để swing/CHoCH/OB/FVG/EMA/RSI/ATR không repaint. */
+function nenDaDong(nen) {
+  return nen.length > 1 ? nen.slice(0, -1) : nen;
+}
+
 async function phanTichCoin(coin) {
   // 1) Tải nến 3 khung song song
   const [c4h, c1h, c15] = await Promise.all([
@@ -32,12 +38,17 @@ async function phanTichCoin(coin) {
   ]);
   if (!c15.length || !c1h.length || !c4h.length) throw new Error("Thiếu dữ liệu nến");
 
+  // B-06: nến ĐÃ ĐÓNG (bỏ nến cuối chưa đóng) cho mọi đầu vào cấu trúc.
+  const c4hD = nenDaDong(c4h);
+  const c1hD = nenDaDong(c1h);
+  const c15D = nenDaDong(c15);
+
   const gia = c15[c15.length - 1].close;
   const canhBao = [];
 
   /* ---------- KHUNG 4H: bias ---------- */
-  const ct4h = phanTichCauTruc(c4h, TIMEFRAMES.HTF.swingL);
-  const closes4h = c4h.map(c => c.close);
+const ct4h = phanTichCauTruc(c4hD, TIMEFRAMES.HTF.swingL);
+const closes4h = c4hD.map(c => c.close);
   const ema200_4h = emaLast(closes4h, 200);
   const ema50_4h = emaLast(closes4h, 50);
   let htfBias = "range";
@@ -51,22 +62,22 @@ async function phanTichCoin(coin) {
   const side = htfBias.startsWith("bullish") ? "long" : htfBias.startsWith("bearish") ? "short" : null;
 
   /* ---------- KHUNG 1H: bối cảnh POI + volume ---------- */
-  const ct1h = phanTichCauTruc(c1h, TIMEFRAMES.MTF.swingL);
-  const ob1h = timOrderBlocks(c1h);
-  const fvg1h = timFVG(c1h);
-  const vp = volumeProfile(c1h.slice(-120));
+const ct1h = phanTichCauTruc(c1hD, TIMEFRAMES.MTF.swingL);
+const ob1h = timOrderBlocks(c1hD);
+const fvg1h = timFVG(c1hD);
+const vp = volumeProfile(c1hD.slice(-120));
   const range1h = dealingRange(ct1h, gia);
   const eq1h = timEqualLevels(ct1h);
 
   /* ---------- KHUNG 15m: trigger ---------- */
-  const ct15 = phanTichCauTruc(c15, TIMEFRAMES.LTF.swingL);
-  const ob15 = timOrderBlocks(c15);
-  const fvg15 = timFVG(c15);
-  const sweep = timSweepGanNhat(c15, ct15);
+const ct15 = phanTichCauTruc(c15D, TIMEFRAMES.LTF.swingL);
+const ob15 = timOrderBlocks(c15D);
+const fvg15 = timFVG(c15D);
+const sweep = timSweepGanNhat(c15D, ct15);
   const sweepDungPhia = sweep && side && sweep.phia === side ? sweep : null;
-  const choch = timChoCh(c15, ct15, sweepDungPhia, TIMEFRAMES.LTF.swingL);
-  const idm = choch ? kiemTraIDM(c15, choch, sweepDungPhia) : false;
-  const rsi15 = rsiReversal(c15.map(c => c.close), c15.map(c => c.high), c15.map(c => c.low));
+const choch = timChoCh(c15D, ct15, sweepDungPhia, TIMEFRAMES.LTF.swingL);
+const idm = choch ? kiemTraIDM(c15D, choch, sweepDungPhia) : false;
+const rsi15 = rsiReversal(c15D.map(c => c.close), c15D.map(c => c.high), c15D.map(c => c.low));
 
   /* ---------- Cấu trúc thị trường 18-phút (v2.6.0) ----------
    * 3 trạng thái TĂNG/GIẢM/ĐI NGANG trên 4H (xu hướng chính) + 1H (bối cảnh) + 15m (trigger).
@@ -76,8 +87,8 @@ async function phanTichCoin(coin) {
   const ttHTF = danhGiaTrangThai(ct4h);
   const ttMTF = danhGiaTrangThai(ct1h);
   const ttLTF = danhGiaTrangThai(ct15);
-  const sweep1h = timSweepGanNhat(c1h, ct1h);
-  const choch1h = sweep1h ? timChoCh(c1h, ct1h, sweep1h, TIMEFRAMES.MTF.swingL) : null;
+const sweep1h = timSweepGanNhat(c1hD, ct1h);
+const choch1h = sweep1h ? timChoCh(c1hD, ct1h, sweep1h, TIMEFRAMES.MTF.swingL) : null;
   const nguocCauTruc = !!(side && ttHTF.huong && ttHTF.huong !== side);
   const chochNguoc = !!(side && choch1h && ((side === "long" && choch1h.phia === "short") || (side === "short" && choch1h.phia === "long")));
   const dongPha3Khung = !!(side && ttHTF.huong === side && ttMTF.huong === side && ttLTF.huong === side);
@@ -90,7 +101,7 @@ async function phanTichCoin(coin) {
   }) : null;
 
   /* ---------- Máy trạng thái ---------- */
-  const atr15 = atrLast(c15, 14) || gia * 0.002;
+  const atr15 = atrLast(c15D, 14) || gia * 0.002;
   let phase = "wait_bias";
   let retest = null;
   if (side) {
@@ -102,10 +113,10 @@ async function phanTichCoin(coin) {
         const [zLo, zHi] = poi.zone;
         const tol = (zHi - zLo) * 0.15 + atr15 * 0.1;
         const trongVung = gia >= zLo - tol && gia <= zHi + tol;
-        // kiểm tra các nến ĐÃ ĐÓNG sau CHoCH đã chạm vùng chưa (FIX v2.0: bỏ nến forming, chống repaint)
+      // kiểm tra các nến ĐÃ ĐÓNG sau CHoCH đã chạm vùng chưa (FIX v2.0 + B-06: c15D đã bỏ nến forming)
         let chamVung = false, giuVung = false, xuyenThung = false;
-        for (let i = choch.index + 1; i < c15.length - 1; i++) {
-          const c = c15[i];
+      for (let i = choch.index + 1; i < c15D.length; i++) {
+        const c = c15D[i];
           if (side === "long") {
             if (c.low <= zHi + tol) chamVung = true;
             if (chamVung && c.close > zHi) giuVung = true;
@@ -153,7 +164,11 @@ async function phanTichCoin(coin) {
       // (EQH/EQL, đỉnh/đáy 1H): nếu tpLiq gần hơn TP 1:minRR thì TP1 = tpLiq và
       // rr1 = RR tới thanh khoản (có thể < minRR → rrOk=false → không báo).
       if (tpLiq) tp1 = side === "long" ? Math.min(tp1, tpLiq) : Math.max(tp1, tpLiq);
-      const rr1 = +(Math.abs(tp1 - entry) / risk).toFixed(2);
+      // B-15: rr1 tính từ giá ĐÃ làm tròn (lamTron) — như journal tính lại R từ
+      // giá đã lưu. RR cũ tính từ giá chưa làm tròn, lệch ~0,01-0,02 ở coin giá thấp.
+      const eR = lamTron(entry), sR = lamTron(sl), tR = lamTron(tp1);
+      const riskR = Math.abs(eR - sR);
+      const rr1 = riskR > 0 ? +(Math.abs(tR - eR) / riskR).toFixed(2) : 0;
       const rrLiq = tpLiq ? Math.abs(tpLiq - entry) / risk : null;
       // Sizing theo vốn paper
       const von = (typeof PAPER_BOT !== "undefined" && PAPER_BOT?.state?.balance) || SETTINGS.risk.vonBanDau;

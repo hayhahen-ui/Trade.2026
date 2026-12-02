@@ -316,19 +316,25 @@
       };
     },
 
+/* B-10: gom bucket phút — dùng chung cho live (trackWhale) và merge trạm
+ * (mergeTram), để bucket không thiếu dữ liệu trạm đã merge. */
+_gomBucket: function (o) {
+  if (!o || !o.coin) return;
+  var m = Math.floor(o.ts / BUCKET_MS) * BUCKET_MS;
+  var k = o.coin + "|" + m;
+  var b = this._bk.get(k) || { k: k, coin: o.coin, t: m, buy: 0, sell: 0, n: 0 };
+  if (o.side === "BUY") b.buy += o.usd; else b.sell += o.usd;
+  b.n++;
+  this._bk.set(k, b);
+},
+
     trackWhale: function (t) {
       if (this._hetBoNho) return; // đầy → dừng ghi, chờ user dọn
       var o = this._chuanHoa(t, false);
       if (!o || !o.coin) return;
       if (o.id) FDB_IDS.add(o.id);
       this._bufW.push(o);
-      // gom bucket phút
-      var m = Math.floor(o.ts / BUCKET_MS) * BUCKET_MS;
-      var k = o.coin + "|" + m;
-      var b = this._bk.get(k) || { k: k, coin: o.coin, t: m, buy: 0, sell: 0, n: 0 };
-      if (o.side === "BUY") b.buy += o.usd; else b.sell += o.usd;
-      b.n++;
-      this._bk.set(k, b);
+  this._gomBucket(o);
     },
 
     trackLiq: function (l) {
@@ -353,6 +359,7 @@
         o.id = chuanHoaId(o.id, o.coin);
         if (FDB_IDS.has(o.id) || FDB_IDS.has(idCu(o.id))) return;
         FDB_IDS.add(o.id); tw++;
+  self._gomBucket(o); // B-10: merge trạm cũng gom bucket như live
         jobs.push(self._be.put("whales", o));
       });
       ls.forEach(function (l) {
@@ -393,19 +400,26 @@
     },
 
     /* ---------- đọc ---------- */
+// B-11: lọc theo coin TRƯỚC rồi mới lấy limit — query 100 mới nhất toàn
+// cục rồi lọc coin có thể trả [] dù coin đó có dữ liệu. Có coin thì query
+// không giới hạn (limit null) rồi slice sau lọc; không coin giữ nguyên.
     recentWhales: function (o) {
       o = o || {};
-      return this._be.query("whales", { index: "ts", from: o.since, to: o.to, limit: o.limit || 100, desc: true })
+  var lim = o.limit || 100;
+  return this._be.query("whales", { index: "ts", from: o.since, to: o.to, limit: o.coin ? undefined : lim, desc: true })
         .then(function (r) {
-          return o.coin ? r.filter(function (x) { return x.coin === String(o.coin).toUpperCase(); }) : r;
+    if (!o.coin) return r;
+    return r.filter(function (x) { return x.coin === String(o.coin).toUpperCase(); }).slice(0, lim);
         });
     },
 
     recentLiqs: function (o) {
       o = o || {};
-      return this._be.query("liqs", { index: "ts", from: o.since, to: o.to, limit: o.limit || 100, desc: true })
+  var lim = o.limit || 100;
+  return this._be.query("liqs", { index: "ts", from: o.since, to: o.to, limit: o.coin ? undefined : lim, desc: true })
         .then(function (r) {
-          return o.coin ? r.filter(function (x) { return x.coin === String(o.coin).toUpperCase(); }) : r;
+    if (!o.coin) return r;
+    return r.filter(function (x) { return x.coin === String(o.coin).toUpperCase(); }).slice(0, lim);
         });
     },
 

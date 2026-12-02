@@ -173,6 +173,7 @@ function processTick(stateIn, series15, series1m, cfg, ctx) {
         id: `E-${bTs}-${key}`,
         tsMs,
         bar,
+      forming: bTs + barSec > nowSec, // B-08: true = alert từ nến forming (có thể sai khi nến đóng)
         trigger: bar === "15m" ? "15m" : "1m-fast",
         direction: r.direction,
         pct: r.pct,

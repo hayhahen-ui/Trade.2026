@@ -367,7 +367,7 @@ function _thongKeCore(ds) {
   // Dung chung ham nay o ca bo loc tong (thang) va gom bucket — tong bucket luon bang tong chung.
   const thangTheoR = r => (rCua(r) ?? (r.trangThai === "thang" ? 1 : -1)) > 0;
   const thang = xong.filter(thangTheoR);
-  const thua = xong.filter(r => (rCua(r) ?? (r.trangThai === "thua" ? -1 : 1)) <= 0);
+const thua = xong.filter(r => (rCua(r) ?? (r.trangThai === "thua" || r.trangThai === "het_han" ? -1 : 1)) <= 0);
   const st = {
     tong: ds.length, xong: xong.length, thang: thang.length, thua: thua.length,
     hetHan: ds.filter(r => r.trangThai === "het_han").length,
@@ -380,8 +380,9 @@ function _thongKeCore(ds) {
   // số live −0.16 trước đây còn "đẹp" hơn thực tế ~0,1R/lệnh. Bản ghi cũ chưa
   // có netR thì fallback về r.
   if (xong.length) st.expectancy = +(xong.reduce((s, r) => s + (r.ketQua?.netR ?? r.ketQua?.r ?? 0), 0) / xong.length).toFixed(2);
-  const gioTP = thang.map(r => r.ketQua?.gioDenKQ).filter(v => v != null);
-  const gioSL = thua.map(r => r.ketQua?.gioDenKQ).filter(v => v != null);
+// B-14: chỉ tính giờ tới TP/SL thật — het_han mang gioDenKQ = chân trời cố định 0,25h, không phải giờ chạm TP/SL.
+const gioTP = thang.filter(r => r.trangThai === "thang").map(r => r.ketQua?.gioDenKQ).filter(v => v != null);
+const gioSL = thua.filter(r => r.trangThai === "thua").map(r => r.ketQua?.gioDenKQ).filter(v => v != null);
   if (gioTP.length) st.tbGioDenTP = +(gioTP.reduce((a, b) => a + b, 0) / gioTP.length).toFixed(1);
   if (gioSL.length) st.tbGioDenSL = +(gioSL.reduce((a, b) => a + b, 0) / gioSL.length).toFixed(1);
 

@@ -378,6 +378,7 @@
    * ============================================================ */
   A.macro = (function () {
     let t1 = null, t2 = null;
+    let dangChay = false; // B-12: in-flight guard cho derivs (≤1 vòng chạy cùng lúc)
     async function fng() {
       try {
         const j = await getJson(CFG.endpoints.fng, 10000);
@@ -389,19 +390,27 @@
       } catch (e) { setSource("macro", "degraded", "không lấy được Fear&Greed"); }
     }
     async function derivs() {
-      for (const c of coins().slice(0, 6)) {
-        try {
-          const p = await getJson(`${CFG.endpoints.binanceFutRest}/fapi/v1/premiumIndex?symbol=${c}USDT`, 10000);
-          store.funding[c] = { rate: num(p.lastFundingRate) * 100, mark: num(p.markPrice), next: num(p.nextFundingTime) };
-          const o = await getJson(`${CFG.endpoints.binanceFutRest}/fapi/v1/openInterest?symbol=${c}USDT`, 10000);
-          store.oi[c] = { oi: num(o.openInterest), ts: num(o.time) || now() };
-          // RAG 21/11: lưu snapshot {oi, mark, ts} để tính biến động OI + giá (vòng 60s).
-          const hist = (store.oiHist[c] = store.oiHist[c] || []);
-          hist.push({ oi: num(o.openInterest), mark: num(p.markPrice), ts: now() });
-          if (hist.length > 20) hist.shift();
-        } catch (e) { /* geo-block hoặc rate limit — bỏ qua vòng này */ }
+      // B-12: in-flight guard — vòng trước chưa xong thì vòng sau bỏ qua, để
+      // không double-push OI khi fetch chậm (≤1 mẫu OI/coin/phút).
+      if (dangChay) return;
+      dangChay = true;
+      try {
+        await Promise.all(coins().slice(0, 6).map(async (c) => {
+          try {
+            const p = await getJson(`${CFG.endpoints.binanceFutRest}/fapi/v1/premiumIndex?symbol=${c}USDT`, 10000);
+            store.funding[c] = { rate: num(p.lastFundingRate) * 100, mark: num(p.markPrice), next: num(p.nextFundingTime) };
+            const o = await getJson(`${CFG.endpoints.binanceFutRest}/fapi/v1/openInterest?symbol=${c}USDT`, 10000);
+            store.oi[c] = { oi: num(o.openInterest), ts: num(o.time) || now() };
+            // RAG 21/11: lưu snapshot {oi, mark, ts} để tính biến động OI + giá (vòng 60s).
+            const hist = (store.oiHist[c] = store.oiHist[c] || []);
+            hist.push({ oi: num(o.openInterest), mark: num(p.markPrice), ts: now() });
+            if (hist.length > 20) hist.shift();
+          } catch (e) { /* geo-block hoặc rate limit — bỏ qua vòng này */ }
+        }));
+        emit("macro", store.macro);
+      } finally {
+        dangChay = false;
       }
-      emit("macro", store.macro);
     }
     return {
       start() { fng(); derivs(); t1 = setInterval(fng, 5 * 60e3); t2 = setInterval(derivs, 60e3); },
