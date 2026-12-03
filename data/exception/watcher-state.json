@@ -97,7 +97,7 @@
    "dueTs": 1796304600000
   }
  ],
- "lastPollAt": 1796292551436,
+ "lastPollAt": 1796292592469,
  "channels": {
   "telegram": {
    "lastSentAt": 0
@@ -112,7 +112,7 @@
  "counters": {
   "alerts": 6,
   "forwards": 42,
-  "polls": 1795,
+  "polls": 1796,
   "fetchErrors": 0
  }
 }
