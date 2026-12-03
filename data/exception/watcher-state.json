@@ -2,8 +2,8 @@
  "version": 1,
  "startedAt": 1795698969381,
  "lastBarTs": {
-  "15m": 1796334300,
-  "1m": 1796335560
+  "15m": 1796335200,
+  "1m": 1796336460
  },
  "lastFire": {
   "1m-fast:DOWN": 1796299740000,
@@ -57,23 +57,9 @@
   {
    "alertId": "E-1796332740-1m-fast:UP",
    "coin": "BTC",
-   "mark": 60,
-   "baseClose": 53329.6,
-   "dueTs": 1796336340000
-  },
-  {
-   "alertId": "E-1796332740-1m-fast:UP",
-   "coin": "BTC",
    "mark": 240,
    "baseClose": 53329.6,
    "dueTs": 1796347140000
-  },
-  {
-   "alertId": "E-1796332740-1m-fast:UP",
-   "coin": "ETH",
-   "mark": 60,
-   "baseClose": 1632.39,
-   "dueTs": 1796336340000
   },
   {
    "alertId": "E-1796332740-1m-fast:UP",
@@ -85,13 +71,6 @@
   {
    "alertId": "E-1796332740-1m-fast:UP",
    "coin": "SOL",
-   "mark": 60,
-   "baseClose": 69.17,
-   "dueTs": 1796336340000
-  },
-  {
-   "alertId": "E-1796332740-1m-fast:UP",
-   "coin": "SOL",
    "mark": 240,
    "baseClose": 69.17,
    "dueTs": 1796347140000
@@ -99,13 +78,6 @@
   {
    "alertId": "E-1796332500-15m:UP",
    "coin": "BTC",
-   "mark": 60,
-   "baseClose": 54121.13,
-   "dueTs": 1796336100000
-  },
-  {
-   "alertId": "E-1796332500-15m:UP",
-   "coin": "BTC",
    "mark": 240,
    "baseClose": 54121.13,
    "dueTs": 1796346900000
@@ -113,23 +85,9 @@
   {
    "alertId": "E-1796332500-15m:UP",
    "coin": "ETH",
-   "mark": 60,
-   "baseClose": 1643.33,
-   "dueTs": 1796336100000
-  },
-  {
-   "alertId": "E-1796332500-15m:UP",
-   "coin": "ETH",
    "mark": 240,
    "baseClose": 1643.33,
    "dueTs": 1796346900000
-  },
-  {
-   "alertId": "E-1796332500-15m:UP",
-   "coin": "SOL",
-   "mark": 60,
-   "baseClose": 69.3,
-   "dueTs": 1796336100000
   },
   {
    "alertId": "E-1796332500-15m:UP",
@@ -139,7 +97,7 @@
    "dueTs": 1796346900000
   }
  ],
- "lastPollAt": 1796335625968,
+ "lastPollAt": 1796336525814,
  "channels": {
   "telegram": {
    "lastSentAt": 0
@@ -153,8 +111,8 @@
  },
  "counters": {
   "alerts": 14,
-  "forwards": 108,
-  "polls": 1946,
+  "forwards": 114,
+  "polls": 1949,
   "fetchErrors": 0
  }
 }
