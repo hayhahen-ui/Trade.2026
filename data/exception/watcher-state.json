@@ -2,8 +2,8 @@
  "version": 1,
  "startedAt": 1795698969381,
  "lastBarTs": {
-  "15m": 1796572800,
-  "1m": 1796574060
+  "15m": 1796573700,
+  "1m": 1796574960
  },
  "lastFire": {
   "1m-fast:DOWN": 1796491500000,
@@ -13,55 +13,6 @@
  },
  "pendingForward": [
   {
-   "alertId": "E-1796560260-1m-fast:UP",
-   "coin": "BTC",
-   "mark": 240,
-   "baseClose": 46394.07,
-   "dueTs": 1796574660000
-  },
-  {
-   "alertId": "E-1796560260-1m-fast:UP",
-   "coin": "ETH",
-   "mark": 240,
-   "baseClose": 1439.93,
-   "dueTs": 1796574660000
-  },
-  {
-   "alertId": "E-1796560260-1m-fast:UP",
-   "coin": "SOL",
-   "mark": 240,
-   "baseClose": 61.29,
-   "dueTs": 1796574660000
-  },
-  {
-   "alertId": "E-1796560200-15m:UP",
-   "coin": "BTC",
-   "mark": 240,
-   "baseClose": 47168.51,
-   "dueTs": 1796574600000
-  },
-  {
-   "alertId": "E-1796560200-15m:UP",
-   "coin": "ETH",
-   "mark": 240,
-   "baseClose": 1450.26,
-   "dueTs": 1796574600000
-  },
-  {
-   "alertId": "E-1796560200-15m:UP",
-   "coin": "SOL",
-   "mark": 240,
-   "baseClose": 61.94,
-   "dueTs": 1796574600000
-  },
-  {
-   "alertId": "E-1796574000-1m-fast:UP",
-   "coin": "BTC",
-   "mark": 15,
-   "baseClose": 46978.15,
-   "dueTs": 1796574900000
-  },
-  {
    "alertId": "E-1796574000-1m-fast:UP",
    "coin": "BTC",
    "mark": 60,
@@ -78,13 +29,6 @@
   {
    "alertId": "E-1796574000-1m-fast:UP",
    "coin": "ETH",
-   "mark": 15,
-   "baseClose": 1462.9,
-   "dueTs": 1796574900000
-  },
-  {
-   "alertId": "E-1796574000-1m-fast:UP",
-   "coin": "ETH",
    "mark": 60,
    "baseClose": 1462.9,
    "dueTs": 1796577600000
@@ -95,13 +39,6 @@
    "mark": 240,
    "baseClose": 1462.9,
    "dueTs": 1796588400000
-  },
-  {
-   "alertId": "E-1796574000-1m-fast:UP",
-   "coin": "SOL",
-   "mark": 15,
-   "baseClose": 62.59,
-   "dueTs": 1796574900000
   },
   {
    "alertId": "E-1796574000-1m-fast:UP",
@@ -118,7 +55,7 @@
    "dueTs": 1796588400000
   }
  ],
- "lastPollAt": 1796574144325,
+ "lastPollAt": 1796575026008,
  "channels": {
   "telegram": {
    "lastSentAt": 0
@@ -132,8 +69,8 @@
  },
  "counters": {
   "alerts": 34,
-  "forwards": 291,
-  "polls": 2742,
+  "forwards": 300,
+  "polls": 2745,
   "fetchErrors": 0
  }
 }
