@@ -133,14 +133,17 @@ const JOURNAL = {
     } catch (e) { return null; }
   },
 
-  /* Đếm tín hiệu thật theo ngày (giờ VN) — phục vụ mục tiêu 1 tín hiệu/ngày */
+  /* Đếm tín hiệu thật theo ngày (giờ VN, UTC+7) — phục vụ mục tiêu 1 tín hiệu/ngày.
+   * Fix A (06/12/2026): cộng 7h rồi dùng getUTC* — KHÔNG dùng getFullYear/getDate
+   * local, vì trên trạm/máy chạy khác (UTC) tín hiệu 00:00–06:59 VN bị đếm sang
+   * ngày UTC hôm trước, lệch với ngayStr của collector → sinh giấy thừa. */
   demTheoNgay(ds, loai) {
     const dem = {};
     for (const r of ds || this._doc()) {
       if (loai && r.loai !== loai) continue;
       if (!loai && r.loai === "giay") continue; // mặc định chỉ đếm thật
-      const d = new Date(r.tsVao);
-      const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+      const d = new Date(r.tsVao + 7 * 3600e3);
+      const key = `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}-${String(d.getUTCDate()).padStart(2, "0")}`;
       dem[key] = (dem[key] || 0) + 1;
     }
     return dem;

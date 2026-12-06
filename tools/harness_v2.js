@@ -1336,6 +1336,16 @@ console.log("\n[24] mục tiêu 1 tín hiệu/ngày — tín hiệu giấy khôn
   ok(keys.length >= 1 && dem[keys[0]] === 1, `demTheoNgay chỉ đếm thật (được ${JSON.stringify(dem)})`);
   const demGiay = J.demTheoNgay(J.all(), "giay");
   ok(Object.values(demGiay).reduce((a, b) => a + b, 0) === 1, "demTheoNgay(loai='giay') đếm riêng giấy");
+  // Fix A (06/12/2026): demTheoNgay phải đếm theo ngày VN (UTC+7), không theo múi giờ máy chạy.
+  // UNI 01:52 VN 05/12 (= 18:52 UTC 04/12) trước đây bị đếm sang 04/12 trên máy UTC
+  // → collector tra demThat[ngayStr VN] được 0 → sinh tín hiệu giấy thừa.
+  const demVN = J.demTheoNgay([
+    { tsVao: Date.UTC(2026, 11, 4, 18, 52, 0), loai: "that" }, // 01:52 VN 05/12
+    { tsVao: Date.UTC(2026, 11, 4, 16, 59, 0), loai: "that" }, // 23:59 VN 04/12
+    { tsVao: Date.UTC(2026, 11, 4, 17, 0, 0), loai: "that" },  // 00:00 VN 05/12
+  ]);
+  ok(demVN["2026-12-05"] === 2 && demVN["2026-12-04"] === 1,
+    `demTheoNgay đếm theo giờ VN (05/12=${demVN["2026-12-05"]}, 04/12=${demVN["2026-12-04"]})`);
 }
 };
 
