@@ -1,35 +1,18 @@
-// replay-evals.js — Replay evals Wave 2 gate cho đội agent tự build Trade.2026.
-// Chạy lại 30 tín hiệu `that` đã ngã ngũ gần nhất qua đúng luật quyết định
-// spec Wave 1 §3 (KT/Flow/Tin, cổng KT>=70 & RR>=2, VETO, luật xung đột)
-// và so với baseline. CHỈ ĐỌC dữ liệu — không ghi/sửa bất kỳ file dữ liệu nào.
-// Kết quả in ra stdout (JSON + bảng tóm tắt).
+// replay-evals.js — Replay evals (Bước 0 + Bước 1: Cổng mean netR + KT=0 + Present-Only + Null-Reason).
+// CHỈ ĐỌC dữ liệu — tuyệt đối không ghi/sửa bất kỳ file dữ liệu nào trong data/.
 //
-// Cách chạy: node tools/replay-evals.js [--n 30]
-//
-// GIỚI HẠN ĐÃ BIẾT (ghi rõ, không bịa):
-//  - Tin tức: không có file news-assessment.jsonl / news-feed.jsonl /
-//    news-triage.jsonl ở local -> Tin = 50 trung tính cho mọi tín hiệu,
-//    VETO tin tức không kiểm chứng được.
-//  - Derivs (funding/OI): không có dữ liệu lịch sử funding/OI trong data/
-//    -> luật derivs bỏ qua.
-//  - Lịch kinh tế: file economic_calendar_data.json hiện chỉ phủ từ
-//    05/12/2026 trở đi -> VETO lịch chỉ kiểm chứng được với tín hiệu
-//    từ 05/12; tín hiệu trước đó ghi vetoCheck="unknown".
-//  - Flow: live store chỉ từ 01/12; để phủ đủ cửa sổ 30' của các tín
-//    hiệu tháng 11, script đọc thêm archive tháng 11 cùng thư mục data/
-//    (cùng định dạng JSONL, cùng nguồn). Báo cáo ghi rõ bao nhiêu ca
-//    phải nhờ archive và bao nhiêu ca vẫn thiếu dữ liệu flow.
-//
-// Tái hiện trung thực DataHub.flowScore (assets/js/datahub.js:562):
-//   cửa sổ [tsVao-30', tsVao], whale (buy-sell)/(buy+sell)*70 +
-//   thanh lý contrarian ((liqLong-liqShort)/(liqLong+liqShort))*30,
-//   kẹp [-100,100], làm tròn. Không có whale/liq -> 0.
-//   LIQ_CONTRARIAN mặc định bật (cờ undefined -> contrarian).
+// Cách chạy:
+//   node tools/replay-evals.js                         # mặc định: n=30, policy=v1, freeze=2026-12-07
+//   node tools/replay-evals.js --n=141 --freeze=2026-12-06
+//   node tools/replay-evals.js --n=144 --freeze=2026-12-07
+//   node tools/replay-evals.js --n=144 --policy=wave1  # chạy lại đúng luật Wave 1 cũ để đối chiếu
+//   node tools/replay-evals.js --n=144 --summary-only  # chỉ in JSON summary (bỏ bảng chi tiết)
 
 'use strict';
 const fs = require('fs');
 const path = require('path');
 const readline = require('readline');
+const policy = require('./present-only-policy.js');
 
 const ROOT = path.join(__dirname, '..');
 const DATA = path.join(ROOT, 'data');
@@ -37,7 +20,6 @@ const JOURNAL_STORE = path.join(DATA, '.journal-247-store.json');
 const FLOW_LIVE = path.join(DATA, '.flow-247-store.json');
 const CALENDAR = path.join(DATA, 'economic_calendar_data.json');
 
-const N = parseInt((process.argv.find((a) => a.startsWith('--n=')) || '--n=30').split('=')[1], 10) || 30;
 const W30 = 30 * 60 * 1000; // cửa sổ flow 30 phút (ms)
 const VETO_PRE = 30 * 60 * 1000; // veto 30' trước sự kiện
 
@@ -46,19 +28,38 @@ function fmtVN(ms) {
 }
 function round1(x) { return Math.round(x * 10) / 10; }
 
+function parseCliArgs(argv) {
+  const getVal = (prefix, def) => {
+    const idx = argv.findIndex((a) => a === prefix || a.startsWith(prefix + '='));
+    if (idx < 0) return def;
+    if (argv[idx].includes('=')) return argv[idx].split('=').slice(1).join('=');
+    return argv[idx + 1] != null ? argv[idx + 1] : def;
+  };
+  const nRaw = getVal('--n', '30');
+  const n = nRaw === 'all' ? null : (parseInt(nRaw, 10) || 30);
+  const pol = String(getVal('--policy', 'v1')).toLowerCase();
+  const freeze = String(getVal('--freeze', '2026-12-07'));
+  const summaryOnly = argv.includes('--summary-only');
+  return { n, policy: pol, freeze, summaryOnly };
+}
+
 // ---------- 1. Journal ----------
-function loadJournal() {
-  const outer = JSON.parse(fs.readFileSync(JOURNAL_STORE, 'utf8'));
+function loadJournal(storePath = JOURNAL_STORE) {
+  const outer = JSON.parse(fs.readFileSync(storePath, 'utf8'));
   const arr = JSON.parse(outer.trade2026_signal_journal);
   arr.sort((a, b) => a.tsVao - b.tsVao);
   return arr;
 }
 
 // ---------- 2. Flow (live store + mọi archive tháng có trong data/) ----------
-async function loadFlow() {
-  const files = [FLOW_LIVE];
-  for (const f of fs.readdirSync(DATA)) {
-    if (/^\.flow-247-archive-\d{4}-\d{2}\.jsonl$/.test(f)) files.push(path.join(DATA, f));
+async function loadFlow(dataDir = DATA) {
+  const liveFile = path.join(dataDir, '.flow-247-store.json');
+  if (!fs.existsSync(liveFile)) {
+    return { byCoin: new Map(), feedDead: true, stats: { files: [], lines: 0, bad: 0, skipped: 0, dup: 0 } };
+  }
+  const files = [liveFile];
+  for (const f of fs.readdirSync(dataDir)) {
+    if (/^\.flow-247-archive-\d{4}-\d{2}\.jsonl$/.test(f)) files.push(path.join(dataDir, f));
   }
   const byCoin = new Map(); // coin -> {w:[], l:[]}
   const seen = new Set();
@@ -72,7 +73,6 @@ async function loadFlow() {
       n++; lines++;
       let o;
       try { o = JSON.parse(line); } catch (e) { bad++; continue; }
-      // dòng watermark `last` / dòng không phải whale-liq -> bỏ qua
       if (!o || (o.t !== 'w' && o.t !== 'l') || typeof o.ts !== 'number' || !o.coin || typeof o.usd !== 'number') { skipped++; continue; }
       if (seen.has(o.id)) { dup++; continue; }
       seen.add(o.id);
@@ -83,7 +83,7 @@ async function loadFlow() {
     perFile.push({ file: path.basename(file), lines: n });
   }
   for (const { w, l } of byCoin.values()) { w.sort((a, b) => a.ts - b.ts); l.sort((a, b) => a.ts - b.ts); }
-  return { byCoin, stats: { files: perFile, lines, bad, skipped, dup } };
+  return { byCoin, feedDead: byCoin.size === 0, stats: { files: perFile, lines, bad, skipped, dup, coins: [...byCoin.keys()] } };
 }
 
 // Binary search: chỉ số đầu tiên có ts >= t0
@@ -96,25 +96,63 @@ function lowerBound(arr, t0) {
 // flowScore y hệt datahub.js:562 (không loại trừ sàn, contrarian mặc định bật)
 function flowScore(byCoin, coin, tsVao) {
   const g = byCoin.get(String(coin).toUpperCase());
-  if (!g) return { score: 0, hasData: false, nWhales: 0, nLiqs: 0 };
+  if (!g) return { score: 0, hasData: false, coinTracked: false, nWhales: 0, nLiqs: 0 };
   const t0 = tsVao - W30;
   const w = g.w.slice(lowerBound(g.w, t0)).filter((x) => x.ts <= tsVao);
   const l = g.l.slice(lowerBound(g.l, t0)).filter((x) => x.ts <= tsVao);
-  if (!w.length && !l.length) return { score: 0, hasData: false, nWhales: 0, nLiqs: 0 };
+  if (!w.length && !l.length) return { score: 0, hasData: false, coinTracked: true, nWhales: 0, nLiqs: 0 };
   const buy = w.reduce((s, x) => s + (x.side === 'BUY' ? x.usd : 0), 0);
   const sell = w.reduce((s, x) => s + (x.side === 'SELL' ? x.usd : 0), 0);
   const flow = buy + sell ? ((buy - sell) / (buy + sell)) * 70 : 0;
   const lg = l.reduce((s, x) => s + (x.huong === 'LONG' ? x.usd : 0), 0);
   const ls = l.reduce((s, x) => s + (x.huong === 'SHORT' ? x.usd : 0), 0);
-  const liq = lg + ls ? ((lg - ls) / (lg + ls)) * 30 : 0; // dauLiq=+1 (contrarian mặc định)
+  const liq = lg + ls ? ((lg - ls) / (lg + ls)) * 30 : 0;
   return {
     score: Math.max(-100, Math.min(100, Math.round(flow + liq))),
-    hasData: true, nWhales: w.length, nLiqs: l.length,
+    hasData: true, coinTracked: true, nWhales: w.length, nLiqs: l.length,
     whaleBuy: Math.round(buy), whaleSell: Math.round(sell), liqLong: Math.round(lg), liqShort: Math.round(ls),
   };
 }
 
-// ---------- 3. Lịch kinh tế (VETO FOMC/CPI/NFP, 30' trước sự kiện) ----------
+// ---------- 3. Luồng Tin (đọc chỉ-đọc news-triage.jsonl & news-assessment.jsonl nếu có) ----------
+function readJsonlSafe(filePath) {
+  if (!fs.existsSync(filePath)) return [];
+  const raw = fs.readFileSync(filePath, 'utf8');
+  const out = [];
+  for (const line of raw.split('\n')) {
+    const s = line.trim();
+    if (!s) continue;
+    try { out.push(JSON.parse(s)); } catch { /* bỏ dòng rách cuối file */ }
+  }
+  return out;
+}
+
+function loadNews(dataDir = DATA) {
+  const feedRows = readJsonlSafe(path.join(dataDir, 'news-feed.jsonl'));
+  const triageRows = readJsonlSafe(path.join(dataDir, 'news-triage.jsonl'));
+  const assessments = readJsonlSafe(path.join(dataDir, 'news-assessment.jsonl'));
+  const realAssessments = assessments.filter((a) => a && a.dryRun !== true && a.model !== 'dry-run');
+  const tsList = [
+    ...triageRows.map((r) => r && r.ts).filter(Number.isFinite),
+    ...realAssessments.map((r) => r && r.ts).filter(Number.isFinite),
+  ];
+  const coverageStartTs = tsList.length ? Math.min(...tsList) : null;
+  const coverageEndTs = tsList.length ? Math.max(...tsList) : null;
+  return {
+    hasFeedOrTriage: feedRows.length > 0 || triageRows.length > 0,
+    hasAssessments: realAssessments.length > 0,
+    coverageStartTs,
+    coverageEndTs,
+    feedCount: feedRows.length,
+    triageCount: triageRows.length,
+    assessmentTotalCount: assessments.length,
+    assessmentRealCount: realAssessments.length,
+    triageRows,
+    assessments,
+  };
+}
+
+// ---------- 4. Lịch kinh tế (VETO FOMC/CPI/NFP, 30' trước sự kiện) ----------
 function parseCalTime(dateStr, timeStr) {
   const m = /^(\d{1,2}):(\d{2})\s*(AM|PM)$/i.exec((timeStr || '').trim());
   if (!m || !/^\d{4}-\d{2}-\d{2}$/.test(dateStr || '')) return null;
@@ -127,8 +165,6 @@ function parseCalTime(dateStr, timeStr) {
   return Date.UTC(y, mo - 1, d, h, min);
 }
 
-// Sự kiện veto: chỉ của Mỹ; loại trừ "Nonfarm Productivity" (không phải payrolls)
-// và "Cleveland CPI MoM" (nowcast vùng, không phải kỳ công bố CPI).
 function isVetoEvent(ev) {
   if ((ev.Country || '') !== 'United States') return false;
   const e = ev.Event || '';
@@ -139,8 +175,8 @@ function isVetoEvent(ev) {
   return false;
 }
 
-function loadCalendar() {
-  const c = JSON.parse(fs.readFileSync(CALENDAR, 'utf8'));
+function loadCalendar(calPath = CALENDAR) {
+  const c = JSON.parse(fs.readFileSync(calPath, 'utf8'));
   const seen = new Set();
   const events = [];
   let minDate = null;
@@ -160,33 +196,25 @@ function loadCalendar() {
   return { events, minDate, generatedAt: c.generatedAt };
 }
 
-// Wilson 95% CI cho tỉ lệ (mẫu nhỏ)
-function wilson(k, n, z = 1.96) {
-  if (!n) return [null, null];
-  const p = k / n, d = 1 + (z * z) / n;
-  const c = p + (z * z) / (2 * n);
-  const m = z * Math.sqrt((p * (1 - p) + (z * z) / (4 * n)) / n);
-  return [Math.max(0, (c - m) / d), Math.min(1, (c + m) / d)];
+function checkCalendarVeto(signal, cal, calMinTs) {
+  let vetoCheck = 'checked';
+  if (calMinTs != null && signal.tsVao < calMinTs) vetoCheck = 'unknown';
+  let veto = null;
+  if (vetoCheck === 'checked') {
+    const vetoEvent = cal.events.find((e) => signal.tsVao >= e.ts - VETO_PRE && signal.tsVao < e.ts) || null;
+    if (vetoEvent) {
+      veto = { type: 'lich_kinh_te', event: vetoEvent.event, eventTs: vetoEvent.ts, eventTsVN: fmtVN(vetoEvent.ts) };
+    }
+  }
+  return { vetoCheck, veto };
 }
 
-async function main() {
-  const journal = loadJournal();
-  // "Đã ngã ngũ" = có ketQua với r là số. LOẠI khong_hop_le: bản ghi này có
-  // ketQua object nhưng r/netR = null, ghiChu ghi rõ "loại khỏi train"
-  // (giá entry mô phỏng nằm ngoài [SL,TP] — lệnh không vào được).
-  // thang/thua/het_han đều có r số và được giữ lại.
-  const excludedInvalid = journal.filter((s) => s.loai === 'that' && s.ketQua != null && typeof s.ketQua.r !== 'number');
-  const settledThat = journal.filter((s) => s.loai === 'that' && s.ketQua != null && typeof s.ketQua.r === 'number');
-  const sample = settledThat.slice(-N);
-  const { byCoin, stats: flowStats } = await loadFlow();
-  const cal = loadCalendar();
-  const calMinTs = cal.minDate ? Date.parse(cal.minDate + 'T00:00:00Z') : null;
-
-  const liveCutoff = Date.parse('2026-11-30T17:05:31Z'); // live store bắt đầu ~01/12 00:05 VN
-  let nLiveOnly = 0; // số ca trong live-store window (không cần archive)
-
+// ---------- 5. Luật cũ Wave 1 (giữ nguyên để đối chiếu lùi) ----------
+function runWave1Legacy(sample, journal, byCoin, cal, calMinTs) {
+  const liveCutoff = Date.parse('2026-11-30T17:05:31Z');
+  let nLiveOnly = 0;
   const decisions = [];
-  const seenCoinSide = []; // chống trùng 4h: [{coin, side, ts}]
+  const seenCoinSide = [];
   const triggers = { gateFail: 0, antiDupDrop: 0, maxOpenDowngrade: 0, conflictMinus15: 0, vetoCal: 0 };
 
   for (let i = 0; i < sample.length; i++) {
@@ -195,22 +223,16 @@ async function main() {
     const kt = s.diem;
     const rr = s.rr;
     const reasons = [];
-    let veto = null;
 
-    // --- Flow ---
     const fr = flowScore(byCoin, s.coin, s.tsVao);
     const flowPts = side === 'long' ? 50 + fr.score / 2 : 50 - fr.score / 2;
     if (!fr.hasData) reasons.push(`Flow: không có whale/liq ${s.coin} trong 30' trước tín hiệu -> Flow=50 trung tính`);
     if (s.tsVao >= liveCutoff) nLiveOnly++;
 
-    // --- Tin: không có dữ liệu lịch sử -> 50 trung tính ---
     const newsPts = 50;
     const newsRaw = { clusterId: null, importance: null, direction: null, confidence: null, note: 'KHONG_CO_DU_LIEU_LICH_SU' };
-
-    // --- Derivs: không có dữ liệu funding/OI -> bỏ qua ---
     const derivs = null;
 
-    // --- Điểm tổng + luật xung đột (§3.3) ---
     let total = 0.6 * kt + 0.25 * flowPts + 0.15 * newsPts;
     if (flowPts <= 20 && kt >= 80) {
       total -= 15;
@@ -219,36 +241,23 @@ async function main() {
     }
     total = round1(total);
 
-    // --- VETO lịch kinh tế (§3.4): 30' trước FOMC/CPI/NFP ---
-    let vetoCheck = 'checked';
-    if (calMinTs != null && s.tsVao < calMinTs) vetoCheck = 'unknown'; // file lịch không phủ ngày này
-    let vetoEvent = null;
-    if (vetoCheck === 'checked') {
-      vetoEvent = cal.events.find((e) => s.tsVao >= e.ts - VETO_PRE && s.tsVao < e.ts) || null;
-    }
-    if (vetoEvent) {
-      veto = { type: 'lich_kinh_te', event: vetoEvent.event, eventTs: vetoEvent.ts, eventTsVN: fmtVN(vetoEvent.ts) };
+    const { vetoCheck, veto } = checkCalendarVeto(s, cal, calMinTs);
+    if (veto) {
       triggers.vetoCal++;
-      reasons.push(`VETO lịch: tín hiệu trong 30' trước ${vetoEvent.event} (${fmtVN(vetoEvent.ts)})`);
+      reasons.push(`VETO lịch: tín hiệu trong 30' trước ${veto.event} (${veto.eventTsVN})`);
     }
 
-    // --- Quyết định (§3.3 + §3.4 + §3.5), thứ tự: VETO > cổng tối thiểu > điểm tổng ---
     let decision;
-    if (veto) {
-      decision = 'VETO';
-    } else if (!(kt >= 70 && rr >= 2)) {
+    if (veto) decision = 'VETO';
+    else if (!(kt >= 70 && rr >= 2)) {
       decision = 'DROP';
       triggers.gateFail++;
       reasons.push(`Không đạt cổng tối thiểu: KT ${kt} (cần >=70), RR ${rr} (cần >=2)`);
-    } else if (total >= 75) {
-      decision = 'SEND';
-    } else if (total >= 65) {
-      decision = 'WATCH';
-    } else {
-      decision = 'DROP';
-    }
+    } else if (total >= 75) decision = 'SEND';
+    else if (total >= 65) decision = 'WATCH';
+    else decision = 'DROP';
+
     if (decision === 'SEND' || decision === 'WATCH') {
-      // chống trùng 4h cùng coin + cùng chiều (§3.5)
       const dup = seenCoinSide.find((x) => x.coin === s.coin && x.side === side && s.tsVao - x.ts < 4 * 3600e3);
       if (dup) {
         decision = 'DROP';
@@ -257,7 +266,6 @@ async function main() {
       }
     }
     if (decision === 'SEND') {
-      // tối đa 3 đang mở (§3.5): bản ghi that có tsVao trong 6h trước và chưa ngã ngũ tại tsVao
       const open = journal.filter((x) =>
         x.loai === 'that' && x.tsVao <= s.tsVao && x.tsVao > s.tsVao - 6 * 3600e3 &&
         (x.ketQua == null || (x.ketQua.at != null && x.ketQua.at > s.tsVao)));
@@ -268,134 +276,219 @@ async function main() {
       }
     }
     seenCoinSide.push({ coin: s.coin, side, ts: s.tsVao, id: s.id });
-    if (decision === 'SEND' || decision === 'WATCH') reasons.push(`KT ${kt} đạt cổng; Flow ${round1(flowPts)}; Tin 50 (trung tính, thiếu dữ liệu); tổng ${total}`);
+    if (decision === 'SEND' || decision === 'WATCH') {
+      reasons.push(`KT ${kt} đạt cổng; Flow ${round1(flowPts)}; Tin 50 (trung tính, thiếu dữ liệu); tổng ${total}`);
+    }
 
     const win = s.ketQua.r > 0;
+    const netWin = typeof s.ketQua.netR === 'number' ? s.ketQua.netR > 0 : null;
     decisions.push({
       id: `SYN-20261206-${String(i + 1).padStart(4, '0')}`,
       ts: s.tsVao, tsVN: fmtVN(s.tsVao),
       journalId: s.id, coin: s.coin, side, giaVao: s.giaVao, sl: s.sl, tp: s.tp, rr,
       scores: { kt, flow: round1(flowPts), news: newsPts, total },
-      flowRaw: { flowScore: fr.score, hasData: fr.hasData, nWhales: fr.nWhales, nLiqs: fr.nLiqs,
-        whaleBuy: fr.whaleBuy ?? null, whaleSell: fr.whaleSell ?? null, liqLong: fr.liqLong ?? null, liqShort: fr.liqShort ?? null, derivs },
+      flowRaw: {
+        flowScore: fr.score, hasData: fr.hasData, coinTracked: fr.coinTracked, nWhales: fr.nWhales, nLiqs: fr.nLiqs,
+        whaleBuy: fr.whaleBuy ?? null, whaleSell: fr.whaleSell ?? null, liqLong: fr.liqLong ?? null, liqShort: fr.liqShort ?? null, derivs,
+      },
       newsRaw, decision, reasons, veto, vetoCheck,
-      outcome: { r: s.ketQua.r, netR: s.ketQua.netR, win, ketQua: s.ketQua.ketQua },
+      outcome: { r: s.ketQua.r, netR: s.ketQua.netR, win, netWin, ketQua: s.ketQua.ketQua },
     });
   }
 
-  // ---------- Tổng hợp ----------
-  const wins = sample.filter((s) => s.ketQua.r > 0).length;
-  // mean chỉ trên giá trị số; bản ghi cũ (vd DYDX 30/09) có r số nhưng
-  // netR undefined (ghi trước khi có netR) -> bỏ khỏi mẫu netR, đếm riêng.
-  const meanR = (arr) => {
-    const nums = arr.filter((v) => typeof v === 'number');
-    return nums.length ? nums.reduce((a, b) => a + b, 0) / nums.length : null;
+  return { decisions, triggers, nLiveOnly };
+}
+
+// ---------- 6. Chạy Replay Bước 0 + Bước 1 (v1 Present-Only + Holdout 60/40 + Bootstrap) ----------
+async function runReplay(opts = {}) {
+  const dataDir = opts.dataDir || DATA;
+  const journal = opts.journal || loadJournal(path.join(dataDir, '.journal-247-store.json'));
+  const flowBundle = opts.flowBundle || await loadFlow(dataDir);
+  const newsCtx = opts.newsCtx || loadNews(dataDir);
+  const cal = opts.cal || loadCalendar(path.join(dataDir, 'economic_calendar_data.json'));
+  const calMinTs = cal.minDate ? Date.parse(cal.minDate + 'T00:00:00Z') : null;
+
+  const freezeKey = opts.freeze != null ? opts.freeze : '2026-12-07';
+  const freezeCfg = policy.PRE_REGISTRATION.snapshots[freezeKey] || null;
+
+  const excludedInvalid = journal.filter((s) => s.loai === 'that' && s.ketQua != null && typeof s.ketQua.r !== 'number');
+  let settledThat = journal.filter((s) => s.loai === 'that' && s.ketQua != null && typeof s.ketQua.r === 'number');
+  const settledUnfrozenTotal = settledThat.length;
+  if (freezeCfg && typeof freezeCfg.maxTsVao === 'number') {
+    settledThat = settledThat.filter((s) => s.tsVao <= freezeCfg.maxTsVao);
+  }
+  const sample = opts.n ? settledThat.slice(-opts.n) : settledThat.slice();
+
+  const flowCtx = {
+    byCoin: flowBundle.byCoin,
+    feedDead: !!flowBundle.feedDead,
+    flowScoreFn: flowScore,
   };
-  const baseR = meanR(sample.map((s) => s.ketQua.r));
-  const baseNetR = meanR(sample.map((s) => s.ketQua.netR));
-  const netRMissing = sample.filter((s) => typeof s.ketQua.netR !== 'number').map((s) => s.id);
-  const kt70 = sample.filter((s) => s.diem >= 70);
-  const kt70wins = kt70.filter((s) => s.ketQua.r > 0).length;
+  const derivsCtx = opts.derivsCtx || { bySignalId: new Map() };
+  const extractSensors = (sig) => ({
+    flow: policy.evaluateFlowSensor(sig, flowCtx),
+    news: policy.evaluateNewsSensor(sig, newsCtx),
+    derivs: policy.evaluateDerivsSensor(sig, derivsCtx),
+  });
 
-  const byDec = {};
-  for (const d of ['SEND', 'WATCH', 'DROP', 'VETO']) {
-    const g = decisions.filter((x) => x.decision === d);
-    byDec[d] = {
-      n: g.length,
-      wins: g.filter((x) => x.outcome.win).length,
-      winRate: g.length ? round1((g.filter((x) => x.outcome.win).length / g.length) * 100) : null,
-      meanR: g.length ? round1(meanR(g.map((x) => x.outcome.r)) * 100) / 100 : null,
-      meanNetR: g.length ? round1(meanR(g.map((x) => x.outcome.netR)) * 100) / 100 : null,
-    };
-  }
-  const send = decisions.filter((x) => x.decision === 'SEND');
-  const sendWins = send.filter((x) => x.outcome.win).length;
-  const [sendLo, sendHi] = wilson(sendWins, send.length);
-  const [baseLo, baseHi] = wilson(wins, sample.length);
+  // Chia Holdout 60/40 theo thời gian + purge biên
+  const split = policy.splitHoldoutChronological(sample);
+  const calibrated = policy.calibratePolicyOnTrain(split.train, extractSensors);
 
-  // SEND sai: luồng nào cho điểm cao nhất
-  const wrongSend = send.filter((x) => !x.outcome.win);
-  const liarTally = { KT: 0, Flow: 0, Tin: 0, tie: 0 };
-  for (const x of wrongSend) {
-    const m = Math.max(x.scores.kt, x.scores.flow, x.scores.news);
-    const top = ['kt', 'flow', 'news'].filter((k) => x.scores[k] === m);
-    if (top.length > 1) liarTally.tie++;
-    else if (top[0] === 'kt') liarTally.KT++;
-    else if (top[0] === 'flow') liarTally.Flow++;
-    else liarTally.Tin++;
-  }
-  const rightSend = send.filter((x) => x.outcome.win);
+  const evalSet = (subset) => {
+    const seenCoinSide = [];
+    const triggers = { antiDupDrop: 0, maxOpenDowngrade: 0, vetoCal: 0, vetoNews: 0 };
+    const out = [];
+    for (let i = 0; i < subset.length; i++) {
+      const s = subset[i];
+      const sens = extractSensors(s);
+      const { vetoCheck, veto: calVeto } = checkCalendarVeto(s, cal, calMinTs);
+      if (calVeto) triggers.vetoCal++;
+      if (sens.news.veto) triggers.vetoNews++;
+      const d = policy.decideSignalPresentOnly(s, sens, calVeto, calibrated, {
+        seenCoinSide,
+        allJournal: journal,
+        triggers,
+      });
+      d.id = `SYN-V1-${String(i + 1).padStart(4, '0')}`;
+      d.tsVN = fmtVN(s.tsVao);
+      d.vetoCheck = vetoCheck;
+      out.push(d);
+    }
+    return { decisions: out, triggers, stats: policy.summarizeDecisions(out) };
+  };
 
-  const flowMissing = decisions.filter((x) => !x.flowRaw.hasData).length;
-  const vetoUnknown = decisions.filter((x) => x.vetoCheck === 'unknown').length;
+  const trainEval = evalSet(split.train);
+  const holdoutEval = evalSet(split.holdout);
+  const fullEval = evalSet(sample);
+
+  // Đối chiếu song song với Wave 1 cũ trên cùng mẫu để thấy rõ hiệu ứng bỏ điền 50 + KT=0
+  const wave1 = runWave1Legacy(sample, journal, flowBundle.byCoin, cal, calMinTs);
+  const wave1Stats = policy.summarizeDecisions(wave1.decisions);
+
+  // Đo KT AUC toàn mẫu để tham khảo chẩn đoán (không dùng để quyết định thăng cấp — thăng cấp chỉ xét trên train/holdout)
+  const ktFullAucGross = policy.bootstrapAucCI(
+    sample.map((s) => ({ score: s.diem, label: s.ketQua.r > 0 ? 1 : 0 }))
+  );
+  const ktHoldoutAucGross = policy.bootstrapAucCI(
+    split.holdout.map((s) => ({ score: s.diem, label: s.ketQua.r > 0 ? 1 : 0 }))
+  );
 
   const summary = {
     meta: {
       generatedAt: new Date().toISOString(),
       generatedAtVN: fmtVN(Date.now()),
+      policyMode: opts.policy === 'wave1' ? 'wave1-legacy' : 'v1-present-only',
+      freezeKey: freezeCfg ? freezeKey : 'none',
+      frozenMaxTsVao: freezeCfg ? freezeCfg.maxTsVao : null,
+      frozenLastId: freezeCfg ? freezeCfg.lastId : null,
       sampleN: sample.length,
-      rangeVN: `${fmtVN(sample[0].tsVao)} -> ${fmtVN(sample[sample.length - 1].tsVao)}`,
+      rangeVN: sample.length ? `${fmtVN(sample[0].tsVao)} -> ${fmtVN(sample[sample.length - 1].tsVao)}` : null,
       journalTotal: journal.length,
-      settledThatTotal: settledThat.length,
+      settledThatFrozenTotal: settledThat.length,
+      settledThatUnfrozenTotal: settledUnfrozenTotal,
       excludedInvalid: {
         n: excludedInvalid.length,
-        note: 'Bản ghi loai=that có ketQua nhưng r=null (khong_hop_le: giá entry mô phỏng nằm ngoài [SL,TP], ghiChu "loại khỏi train") — loại khỏi mẫu, không tính là thua.',
+        note: 'Bản ghi loai=that có ketQua nhưng r=null (khong_hop_le: giá entry mô phỏng nằm ngoài [SL,TP]) — loại khỏi mẫu.',
       },
     },
-    ruleTriggers: triggers,
-    baseline: {
-      n: sample.length, wins, winRate: round1((wins / sample.length) * 100),
-      meanR: round1(baseR * 100) / 100, meanNetR: round1(baseNetR * 100) / 100,
-      wilson95: [round1(baseLo * 1000) / 10, round1(baseHi * 1000) / 10],
-    },
-    baselineKT70: {
-      n: kt70.length, wins: kt70wins,
-      winRate: kt70.length ? round1((kt70wins / kt70.length) * 100) : null,
-      note: 'Cổng KT>=70 & RR>=2: mọi tín hiệu trong mẫu đều đạt (engine chỉ ghi diem>=70, RR=2) nên cổng không tách được mẫu.',
-    },
-    decisions: byDec,
-    sendAccuracy: {
-      n: send.length, wins: sendWins,
-      accuracy: send.length ? round1((sendWins / send.length) * 100) : null,
-      wilson95: send.length ? [round1(sendLo * 1000) / 10, round1(sendHi * 1000) / 10] : [null, null],
-      meanR: byDec.SEND.meanR, meanNetR: byDec.SEND.meanNetR,
-    },
-    verdict: {
-      // Cổng spec §10 Wave 2: chỉ ship nếu replay không tệ hơn baseline.
-      sendVsBaselinePP: send.length ? round1(((sendWins / send.length) - (wins / sample.length)) * 1000) / 10 : null,
-      shipWave2: null, // điền bằng tay sau khi xem số liệu + khoảng tin cậy (mẫu n=30 nhỏ)
-    },
-    diagnostics: {
-      netRMissing: { n: netRMissing.length, ids: netRMissing, note: 'Bản ghi có r số nhưng netR thiếu (ghi trước khi engine tính netR); meanNetR tính trên các bản ghi còn lại.' },
-      flowMissing: { n: flowMissing, pct: round1((flowMissing / sample.length) * 100) },
-      flowNeedsArchive: {
-        n: sample.length - nLiveOnly,
-        note: `Số ca rơi trước mốc live-store 01/12 00:05 VN (phải đọc archive tháng 11 mới có dữ liệu flow). Nếu chỉ dùng live store, ${sample.length - nLiveOnly}/${sample.length} ca sẽ bị tính Flow=50 thiếu dữ liệu.`,
+    preRegistration: policy.PRE_REGISTRATION,
+    calibrationTrain60: {
+      trainN: split.train.length,
+      holdoutN: split.holdout.length,
+      purgedBoundaryN: split.purgedBoundaryN,
+      trainRangeVN: split.train.length ? `${fmtVN(split.train[0].tsVao)} -> ${fmtVN(split.train[split.train.length - 1].tsVao)}` : null,
+      holdoutRangeVN: split.holdout.length ? `${fmtVN(split.holdout[0].tsVao)} -> ${fmtVN(split.holdout[split.holdout.length - 1].tsVao)}` : null,
+      ktWeight: calibrated.ktWeight,
+      ktPromoted: calibrated.ktPromoted,
+      minPresentSensors: calibrated.minPresentSensors,
+      thresholds: calibrated.thresholds,
+      sensorCalibrationMeta: calibrated.sensorCalibrationMeta,
+      ktDiagnostics: {
+        holdoutAucGross: policy.round(ktHoldoutAucGross.auc, 4),
+        holdoutAucCI95: ktHoldoutAucGross.ci95.map((v) => policy.round(v, 4)),
+        fullSampleAucGross: policy.round(ktFullAucGross.auc, 4),
+        fullSampleAucCI95: ktFullAucGross.ci95.map((v) => policy.round(v, 4)),
       },
-      vetoCheckUnknown: { n: vetoUnknown, note: 'File lịch hiện chỉ phủ từ 05/12/2026; tín hiệu trước đó không kiểm chứng được VETO lịch.' },
-      wrongSendLiar: liarTally,
-      wrongSendMeanKT: wrongSend.length ? round1(meanR(wrongSend.map((x) => x.scores.kt)) * 10) / 10 : null,
-      wrongSendMeanFlow: wrongSend.length ? round1(meanR(wrongSend.map((x) => x.scores.flow)) * 10) / 10 : null,
-      rightSendMeanKT: rightSend.length ? round1(meanR(rightSend.map((x) => x.scores.kt)) * 10) / 10 : null,
-      rightSendMeanFlow: rightSend.length ? round1(meanR(rightSend.map((x) => x.scores.flow)) * 10) / 10 : null,
-      newsLimitation: 'Tin = 50 trung tính cho 100% mẫu (không có dữ liệu assessment lịch sử); Tin không bao giờ là luồng cao nhất trong SEND sai vì KT>=70 luôn lớn hơn 50. Phân tích "luồng nói dối" thực chất chỉ so KT với Flow.',
-      derivsLimitation: 'Không có dữ liệu funding/OI lịch sử; luật derivs cực đoan (§3.3) không áp dụng được cho ca nào.',
     },
-    flowLoad: flowStats,
-    calendar: { generatedAt: cal.generatedAt, minDate: cal.minDate, vetoEventsInFile: cal.events.length },
+    holdout40Gate: holdoutEval.stats,
+    train60Stats: trainEval.stats,
+    fullSampleV1Stats: fullEval.stats,
+    comparisonVsWave1Legacy: {
+      fullSampleN: sample.length,
+      wave1LegacySend: wave1Stats.decisions.SEND,
+      v1PresentOnlySend: fullEval.stats.decisions.SEND,
+      holdout40V1Send: holdoutEval.stats.decisions.SEND,
+      primaryGateVerdictHoldout40: holdoutEval.stats.shipGateStep0,
+    },
+    dataSources: {
+      flowLoad: flowBundle.stats,
+      newsLoad: {
+        hasFeedOrTriage: newsCtx.hasFeedOrTriage,
+        hasRealAssessments: newsCtx.hasAssessments,
+        feedCount: newsCtx.feedCount,
+        triageCount: newsCtx.triageCount,
+        assessmentRealCount: newsCtx.assessmentRealCount,
+        coverageStartVN: newsCtx.coverageStartTs ? fmtVN(newsCtx.coverageStartTs) : null,
+        coverageEndVN: newsCtx.coverageEndTs ? fmtVN(newsCtx.coverageEndTs) : null,
+        note: newsCtx.hasAssessments
+          ? 'Đã nạp nhận định news-assessment.jsonl thật.'
+          : newsCtx.hasFeedOrTriage
+          ? 'Đã có news-feed.jsonl + news-triage.jsonl từ trạm (từ 30/11), nhưng chưa có news-assessment.jsonl từ model Wave 2 thật -> Tin giữ null kèm nullReason chi tiết.'
+          : 'Chưa có dữ liệu Tin -> Tin chưa đo được (nullReason=feed_missing).',
+      },
+      calendar: { generatedAt: cal.generatedAt, minDate: cal.minDate, vetoEventsInFile: cal.events.length },
+    },
   };
 
-  // ---------- In kết quả ----------
-  console.log('===== REPLAY EVALS — WAVE 2 GATE (Trade.2026 agent team) =====');
-  console.log(JSON.stringify(summary, null, 2));
-  console.log('\n===== DECISION LOG (format spec Wave 1 §7) =====');
-  for (const d of decisions) console.log(JSON.stringify(d));
-  console.log('\n===== BẢNG TỪNG TÍN HIỆU =====');
-  console.log('tsVao(VN)            | coin side | KT Flow Tin | total | QĐ    | r     | đúng?');
-  for (const d of decisions) {
-    const r = d.outcome.r >= 0 ? `+${d.outcome.r}` : `${d.outcome.r}`;
-    console.log(`${d.tsVN.padEnd(21)}| ${d.coin.padEnd(5)} ${d.side.padEnd(5)}| ${String(d.scores.kt).padEnd(2)} ${String(d.scores.flow).padEnd(4)} ${d.scores.news}  | ${String(d.scores.total).padEnd(5)} | ${d.decision.padEnd(5)} | ${r.padEnd(5)} | ${d.outcome.win ? 'THẮNG' : 'thua'}${d.flowRaw.hasData ? '' : ' (thiếu flow)'}`);
+  return {
+    summary,
+    decisionsV1: fullEval.decisions,
+    decisionsHoldout: holdoutEval.decisions,
+    decisionsWave1: wave1.decisions,
+  };
+}
+
+async function main() {
+  const args = parseCliArgs(process.argv.slice(2));
+  const res = await runReplay(args);
+  const activeDecisions = args.policy === 'wave1' ? res.decisionsWave1 : res.decisionsV1;
+
+  console.log('===== REPLAY EVALS — STEP 0 + STEP 1 GATE (Trade.2026) =====');
+  console.log(JSON.stringify(res.summary, null, 2));
+
+  if (!args.summaryOnly) {
+    console.log(`\n===== DECISION LOG (${args.policy === 'wave1' ? 'Wave 1 Legacy' : 'v1 Present-Only + Null-Reason'}) =====`);
+    for (const d of activeDecisions) console.log(JSON.stringify(d));
+    console.log('\n===== BẢNG TỪNG TÍN HIỆU =====');
+    console.log('tsVao(VN)            | coin  side  | KT Flow  Tin   | present | QĐ    | r     | netR  | gộp/ròng | nullReasons');
+    for (const d of activeDecisions) {
+      const r = d.outcome.r >= 0 ? `+${d.outcome.r}` : `${d.outcome.r}`;
+      const nr = typeof d.outcome.netR === 'number' ? (d.outcome.netR >= 0 ? `+${d.outcome.netR}` : `${d.outcome.netR}`) : 'null';
+      const fl = d.scores.flow == null ? 'null' : String(d.scores.flow);
+      const nw = d.scores.news == null ? 'null' : String(d.scores.news);
+      const pr = d.presentCount != null ? `${d.presentCount}` : '—';
+      const winTag = `${d.outcome.win ? 'W' : 'L'}/${d.outcome.netWin == null ? '?' : d.outcome.netWin ? 'W' : 'L'}`;
+      const nulls = d.nullReasons ? Object.entries(d.nullReasons).map(([k, v]) => `${k}:${v}`).join(',') : '';
+      console.log(
+        `${d.tsVN.padEnd(21)}| ${String(d.coin).padEnd(5)} ${String(d.side).padEnd(5)} | ${String(d.scores.kt).padEnd(2)} ${fl.padEnd(5)} ${nw.padEnd(5)} | ${pr.padEnd(7)} | ${d.decision.padEnd(5)} | ${r.padEnd(5)} | ${nr.padEnd(5)} | ${winTag.padEnd(8)} | ${nulls}`
+      );
+    }
   }
 }
 
-main().catch((e) => { console.error('REPLAY FAILED:', e); process.exit(1); });
+if (require.main === module) {
+  main().catch((e) => { console.error('REPLAY FAILED:', e); process.exit(1); });
+}
+
+module.exports = {
+  parseCliArgs,
+  loadJournal,
+  loadFlow,
+  loadNews,
+  loadCalendar,
+  flowScore,
+  checkCalendarVeto,
+  runWave1Legacy,
+  runReplay,
+};
