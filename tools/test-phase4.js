@@ -131,7 +131,15 @@ function loadEngine(c, nowRef, calls) {
 }
 async function testH3a() {
   console.log("[H3a] cache nến 4h/1h trong RAM (engine)");
-  const nowRef = { now: Date.now() };
+  // Neo đồng hồ mô phỏng về 10:00 VN 01/12/2026 (= 03:00 UTC) thay vì
+  // Date.now(): timeline 10:00 -> 10:03 -> 15:03 -> 15:18 không vượt
+  // mốc giờ chẵn nào, nên cache 1h/4h (hetHan = openTime + khung) không
+  // hết hạn giữa chừng. Dùng giờ thật thì H3a-7 flaky theo giờ chạy:
+  // 10:44 VN 07/12 mô phỏng tới 16:02, vượt mốc 16:00 -> fetch thêm
+  // 1h -> callsA.length = 2, FAIL dù code đúng (đã tái hiện y hệt
+  // trên code trước merge; máy Antigravity pass vì giờ của nó không
+  // vượt mốc giờ).
+  const nowRef = { now: Date.UTC(2026, 11, 1, 3, 0, 0) };
   const callsA = [];
   const cA = makeCtxWin(undefined, nowRef); loadEngine(cA, nowRef, callsA);
   const kA1 = await cA.run("phanTichCoin('BTC')");
