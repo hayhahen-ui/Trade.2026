@@ -86,6 +86,205 @@ async function veLenhLon() {
 }
 
 /* ================= BOT ================= */
+/* ============================================================
+ * 08/12/2026 — BOT TRẠM (paper, chạy 24/7 trên GitHub Actions)
+ * Tab này KHÔNG còn là nơi duy nhất chạy bot: trạm tự đặt lệnh ngay khi tín
+ * hiệu sinh ra (hook in-process trong tools/collector-247.js). Ở đây chỉ:
+ *   - đọc trạng thái công khai data/paper-bot.json (nhánh data) để giám sát;
+ *   - ghi cấu hình về data/paperbot-config.json để trạm áp ở vòng sau.
+ * Không có lệnh thật: mọi thứ vẫn là lệnh ẢO.
+ * ============================================================ */
+const PBT_URL = "https://raw.githubusercontent.com/hayhahen-ui/Trade.2026/data/data/paper-bot.json";
+const PBT_STATE = { json: null, loi: null, tai: false, lucTai: 0, timer: null, dangLuu: false, thongBao: "", cfg: null };
+
+function pbtGiaLive(coin) {
+  try { return PRICE_HUB?.gia(coin) || null; } catch (e) { return null; }
+}
+function pbtPnl(pos, gia) {
+  if (!(gia > 0) || !(pos.qty > 0)) return null;
+  const goc = (pos.side === "long" ? gia - pos.entry : pos.entry - gia) * pos.qty;
+  const phi = pos.qty * (pos.entry + gia) * 0.05 / 100;
+  return goc - phi;
+}
+function pbtLuc(ts) {
+  if (!ts) return "—";
+  try { return new Date(ts).toLocaleString("vi-VN", { timeZone: "Asia/Ho_Chi_Minh", hour12: false }); } catch (e) { return "—"; }
+}
+
+async function pbtTai(root) {
+  PBT_STATE.tai = true;
+  try {
+    const r = await fetch(`${PBT_URL}?t=${Date.now()}`, { cache: "no-store" });
+    if (r.status === 404) { PBT_STATE.json = null; PBT_STATE.loi = "trạm chưa ghi trạng thái (file chưa có trên nhánh data)"; }
+    else if (!r.ok) throw new Error("HTTP " + r.status);
+    else { PBT_STATE.json = await r.json(); PBT_STATE.loi = null; }
+    PBT_STATE.lucTai = Date.now();
+  } catch (e) {
+    PBT_STATE.loi = "không tải được trạng thái trạm: " + String(e.message || e).slice(0, 90);
+  } finally {
+    PBT_STATE.tai = false;
+    pbtVe(root);
+  }
+}
+
+/* Vẽ lại phần bảng vị thế + giá live (gọi mỗi 10s và sau mỗi lần tải) */
+function pbtVeDong() {
+  const hop = document.getElementById("pbt-positions");
+  if (!hop) return;
+  const j = PBT_STATE.json;
+  const ps = (j && j.positions) || [];
+  hop.innerHTML = "";
+  if (!ps.length) {
+    hop.appendChild(el("div", { class: "muted" }, "Chưa có vị thế mở trên trạm."));
+    return;
+  }
+  const bang = el("table", { class: "mini-table" });
+  bang.appendChild(el("tr", {},
+    ["Coin", "Chiều", "Đặt", "Live", "Sàn/Lever/Mode", "TP", "SL", "Cắt ±$", "PnL", "Mở lúc"].map((h) => el("th", {}, h))));
+  for (const p of ps) {
+    const gia = pbtGiaLive(p.coin) || p.giaLive;
+    const pnl = pbtPnl(p, gia);
+    try { if (typeof PRICE_HUB !== "undefined" && PRICE_HUB?.subscribe) PRICE_HUB.subscribe(p.coin); } catch (e) {}
+    bang.appendChild(el("tr", {},
+      el("td", {}, el("b", {}, p.coin)),
+      el("td", { class: p.side === "long" ? "up" : "down" }, p.side === "long" ? "LONG" : "SHORT"),
+      el("td", {}, fmtGia(p.giaDat)),
+      el("td", { class: "pbt-live" }, fmtGia(gia)),
+      el("td", {}, `${p.san} x${p.lev} ${p.mode}`),
+      el("td", { class: "up" }, fmtGia(p.tp)),
+      el("td", { class: "down" }, fmtGia(p.sl)),
+      el("td", {}, (!p.catLaiUsd && !p.catLoUsd) ? "tắt" : `+${fmtUsd(p.catLaiUsd)} / −${fmtUsd(p.catLoUsd)}`),
+      el("td", { class: pnl == null ? "" : pnl >= 0 ? "up" : "down" }, pnl == null ? "—" : fmtUsd(pnl)),
+      el("td", {}, pbtLuc(p.moLuc)),
+    ));
+  }
+  hop.appendChild(bang);
+}
+
+function pbtO(id, nhan, cfg, key, min, max, step, donVi = "") {
+  return el("div", { class: "kv" },
+    el("span", {}, nhan),
+    el("span", {},
+      el("input", {
+        class: "input num", type: "number", id, value: String(cfg[key] ?? ""),
+        min: String(min), max: String(max), step: String(step),
+        onchange: (e) => { cfg._daSua = true; cfg[key] = clamp(+e.target.value, min, max); },
+      }), donVi));
+}
+
+function pbtVe(root) {
+  const hop = document.getElementById("pbt-body");
+  if (!hop) return;
+  hop.innerHTML = "";
+  const j = PBT_STATE.json;
+  const tk = (j && j.thongKe) || {};
+  const cfgNguon = (j && j.config) || {};
+  if (!PBT_STATE.cfg || (!PBT_STATE.cfg._daSua && j && j.config)) {
+    PBT_STATE.cfg = {
+      _daSua: false,
+      enabled: cfgNguon.enabled !== false, san: cfgNguon.san || "BINANCE", mode: cfgNguon.mode || "isolated",
+      donBay: cfgNguon.donBay || 3, riskPct: cfgNguon.riskPct || 1, minRR: cfgNguon.minRR || 2,
+      maxViThe: cfgNguon.maxViThe || 2, loNgayMaxPct: cfgNguon.loNgayMaxPct || 3,
+      cooldownPhut: cfgNguon.cooldownPhut ?? 120, catLaiUsd: cfgNguon.catLaiUsd ?? 5, catLoUsd: cfgNguon.catLoUsd ?? 2,
+    };
+  }
+  const cfg = PBT_STATE.cfg;
+
+  if (PBT_STATE.loi) hop.appendChild(el("div", { class: "warn-box" }, "⚠ " + PBT_STATE.loi));
+  if (PBT_STATE.thongBao) hop.appendChild(el("div", { class: "note-box" }, PBT_STATE.thongBao));
+
+  hop.appendChild(el("div", { class: "stat-row" },
+    theStat("Equity trạm", j ? fmtUsd(tk.equity ?? tk.balance ?? 0) : "—", (tk.equity ?? 0) >= (tk.balance ?? 0) ? "up" : "down"),
+    theStat("Số dư", j ? fmtUsd(tk.balance ?? 0) : "—"),
+    theStat("Vị thế mở", j ? String((j.positions || []).length) : "—"),
+    theStat("Lệnh đã đóng", j ? `${tk.soLenh ?? (j.history || []).length} (${tk.thang ?? 0}W/${tk.thua ?? 0}L)` : "—"),
+    theStat("Win rate", j ? (tk.winRate ?? "—") + "%" : "—"),
+    theStat("Cập nhật", j ? pbtLuc(j.meta?.capNhat) : "—"),
+  ));
+
+  hop.appendChild(el("div", { class: "card-title", style: "margin-top:12px" }, "📌 Vị thế trạm đang mở (giá live cập nhật mỗi 10s)"));
+  hop.appendChild(el("div", { id: "pbt-positions" }));
+
+  const luoi = el("div", { class: "bot-grid" });
+  const cfgCard = el("div", { class: "card" }, el("div", { class: "card-title" }, "⚙️ Cấu hình bot trạm (áp ở vòng 15' kế tiếp)"));
+  const chkOn = el("label", { class: "chk-line" },
+    el("input", { type: "checkbox", ...(cfg.enabled ? { checked: "" } : {}), onchange: (e) => { cfg._daSua = true; cfg.enabled = e.target.checked; } }),
+    " Bật bot trạm (tắt = không mở lệnh mới, vị thế cũ vẫn được canh SL/TP)");
+  cfgCard.appendChild(chkOn);
+  const selSan = el("div", { class: "kv" }, el("span", {}, "Sàn"), el("span", {},
+    el("select", { class: "input", onchange: (e) => { cfg._daSua = true; cfg.san = e.target.value; } },
+      ["BINANCE", "MEXC", "OKX", "BYBIT"].map((s) => el("option", { value: s, ...(cfg.san === s ? { selected: "" } : {}) }, s)))));
+  cfgCard.appendChild(selSan);
+  const selMode = el("div", { class: "kv" }, el("span", {}, "Chế độ ký quỹ"), el("span", {},
+    el("select", { class: "input", onchange: (e) => { cfg._daSua = true; cfg.mode = e.target.value; } },
+      [["isolated", "Isolated"], ["cross", "Cross"]].map(([v, n]) => el("option", { value: v, ...(cfg.mode === v ? { selected: "" } : {}) }, n)))));
+  cfgCard.appendChild(selMode);
+  cfgCard.appendChild(pbtO("pbt-lev", "Đòn bẩy (x)", cfg, "donBay", 1, 50, 1));
+  cfgCard.appendChild(pbtO("pbt-risk", "Risk mỗi lệnh (%)", cfg, "riskPct", 0.1, 5, 0.1));
+  cfgCard.appendChild(pbtO("pbt-rr", "R:R tối thiểu", cfg, "minRR", 1, 5, 0.5));
+  cfgCard.appendChild(pbtO("pbt-max", "Vị thế đồng thời tối đa", cfg, "maxViThe", 1, 10, 1));
+  cfgCard.appendChild(pbtO("pbt-cooldown", "Cooldown mỗi coin (phút)", cfg, "cooldownPhut", 0, 1440, 5));
+  cfgCard.appendChild(pbtO("pbt-catlai", "Cắt lãi khi P&L ≥ +$", cfg, "catLaiUsd", 0, 100000, 0.5, "(0 = tắt)"));
+  cfgCard.appendChild(pbtO("pbt-catlo", "Cắt lỗ khi P&L ≤ −$", cfg, "catLoUsd", 0, 100000, 0.5, "(0 = tắt)"));
+  cfgCard.appendChild(el("div", { class: "toolbar", style: "margin-top:10px" },
+    el("button", {
+      class: "btn primary", disabled: PBT_STATE.dangLuu ? "" : undefined,
+      onclick: async () => {
+        PBT_STATE.dangLuu = true; PBT_STATE.thongBao = "đang ghi cấu hình…"; pbtVe(root);
+        const kq = await BRIDGE.dayPaperbotConfig(cfg);
+        PBT_STATE.dangLuu = false;
+        PBT_STATE.thongBao = kq.ok ? `✅ đã ghi cấu hình lúc ${pbtLuc(kq.luc)} — trạm áp ở vòng 15' kế tiếp` : `❌ ${kq.loi}`;
+        pbtVe(root);
+      },
+    }, "💾 Lưu cấu hình lên trạm"),
+    el("button", { class: "btn", onclick: () => { PBT_STATE.cfg = null; pbtTai(root); } }, "🔄 Tải lại từ trạm")));
+  luoi.appendChild(cfgCard);
+
+  const lsCard = el("div", { class: "card" }, el("div", { class: "card-title" }, "📚 Lệnh trạm đã đóng (30 gần nhất)"));
+  const hs = (j && j.history) || [];
+  if (!hs.length) lsCard.appendChild(el("div", { class: "muted" }, "Chưa có lệnh nào đóng trên trạm."));
+  else {
+    const b = el("table", { class: "mini-table" });
+    b.appendChild(el("tr", {}, ["Coin", "Chiều", "Vào", "Ra", "PnL", "Lý do", "Đóng lúc"].map((h) => el("th", {}, h))));
+    for (const h of hs) {
+      b.appendChild(el("tr", {},
+        el("td", {}, h.coin),
+        el("td", { class: h.side === "long" ? "up" : "down" }, h.side === "long" ? "LONG" : "SHORT"),
+        el("td", {}, fmtGia(h.entry ?? h.giaLive ?? h.giaThoat)),
+        el("td", {}, fmtGia(h.giaThoat)),
+        el("td", { class: (h.pnlUsd ?? 0) >= 0 ? "up" : "down" }, fmtUsd(h.pnlUsd ?? 0)),
+        el("td", {}, String(h.lyDo || "").slice(0, 40)),
+        el("td", {}, pbtLuc(h.dongLuc)),
+      ));
+    }
+    lsCard.appendChild(b);
+  }
+  luoi.appendChild(lsCard);
+  hop.appendChild(luoi);
+
+  pbtVeDong();
+}
+
+function pbtCard(root) {
+  const card = el("div", { class: "card", id: "pbt-card" },
+    el("div", { class: "card-title" }, "🏛 Bot TRẠM (paper) — chạy 24/7 trên GitHub Actions"),
+    el("div", { class: "note-box" },
+      "Bot này chạy trên trạm, KHÔNG cần tab mở: tín hiệu vừa sinh ra là trạm đặt lệnh paper ngay ",
+      "(hook in-process, trước cả 2 đường relay Telegram). Mọi lệnh là ", el("b", {}, "lệnh ẢO"), ". ",
+      "Trạng thái dưới đây đọc từ data/paper-bot.json (nhánh data) — trạm đẩy lên mỗi giờ, nên số liệu có thể trễ tới 60 phút."),
+    el("div", { id: "pbt-body" }, el("div", { class: "muted" }, "Đang tải trạng thái trạm…")));
+  return card;
+}
+
+function pbtKhoiDong(root) {
+  if (PBT_STATE.timer) clearInterval(PBT_STATE.timer);
+  PBT_STATE.timer = setInterval(() => {
+    if (!document.getElementById("pbt-body")) { clearInterval(PBT_STATE.timer); PBT_STATE.timer = null; return; }
+    pbtVeDong(); // giá live
+    if (Date.now() - PBT_STATE.lucTai > 60e3) pbtTai(root);
+  }, 10e3);
+}
+
 function renderBot(root) {
   root.innerHTML = "";
   const bot = PAPER_BOT;
@@ -94,6 +293,11 @@ function renderBot(root) {
   root.appendChild(el("div", { class: "note-box" },
     "🤖 Bot chạy chế độ ", el("b", {}, "PAPER TRADING"), " — dữ liệu & tín hiệu THẬT, lệnh ẢO để kiểm chứng hệ thống an toàn. ",
     "Đặt lệnh thật trên sàn từ trang tĩnh bị chặn CORS/bảo mật — đúng nguyên tắc của Mr.Bit: mọi lệnh thật do chính bạn xác nhận trên sàn theo kế hoạch bot đề xuất."));
+
+  // 🏛 Bot TRẠM (08/12/2026) — giám sát + cấu hình bot paper chạy 24/7
+  root.appendChild(pbtCard(root));
+  pbtTai(root);      // tải data/paper-bot.json rồi vẽ
+  pbtKhoiDong(root); // cập nhật giá live mỗi 10s
 
   // Thẻ thống kê
   const stats = el("div", { class: "stat-row" },

@@ -62,11 +62,16 @@ jobs:
           git worktree add /tmp/data-branch origin/data
           cp data/journal-247.json data/flow-247.json /tmp/data-branch/data/
           cp data/flow-history-12h.json /tmp/data-branch/data/ 2>/dev/null || true
+          # 08/12/2026 — trạng thái bot paper trạm (tab Bot đọc file này)
+          cp data/paper-bot.json /tmp/data-branch/data/ 2>/dev/null || true
           cd /tmp/data-branch
-          git add data/journal-247.json data/flow-247.json data/flow-history-12h.json
+          git add data/journal-247.json data/flow-247.json
+          for f in data/flow-history-12h.json data/paper-bot.json; do
+            if [ -f "$f" ]; then git add "$f"; fi
+          done
           if git diff --cached --quiet; then
             echo "Khong co thay doi — khong commit"
             exit 0
           fi
-          git commit -m "trạm 24/7: cập nhật journal + flow"
+          git commit -m "trạm 24/7: cập nhật journal + flow + bot paper"
           git push origin HEAD:data

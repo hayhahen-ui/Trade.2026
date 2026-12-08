@@ -37,6 +37,10 @@ const DRY = process.env.DRY_RUN === "1";
 const JOURNAL_KEY = "trade2026_signal_journal";
 const BEST_KEY = "trade2026_best_setup_ngay";
 const SETTINGS_KEY = "siro_settings_v1";
+/* 08/12/2026 — bot paper TRẠM: trạng thái nằm cùng kho localStorage của collector
+ * (key của assets/js/bot.js). Máy Actions là máy mới mỗi vòng nên nạp/ghi qua
+ * heartbeat tram "paper-bot"; web đọc bản công khai data/paper-bot.json. */
+const PAPER_KEY = "siro_paperbot_v1";
 
 /* Ngày giờ VN (YYYY-MM-DD) từ epoch ms — khớp cách collector tính ngayStr. */
 function ngayVN(tsMs) {
@@ -129,6 +133,18 @@ async function main() {
   } catch (e) {
     console.log(`[station-run] ⚠ không nạp được best-setup (${e.message.slice(0, 100)})`);
   }
+  /* Bot paper trạm (08/12/2026): khôi phục vị thế/equity/lịch sử của vòng trước. */
+  try {
+    const hbBot = await w.readHeartbeat("paper-bot");
+    const st = hbBot && hbBot.meta && hbBot.meta.bot;
+    if (st && typeof st === "object") {
+      store[PAPER_KEY] = JSON.stringify(st);
+      const sl = (st.state && st.state.positions) || [];
+      console.log(`[station-run] nạp bot paper trạm: ${sl.length} vị thế, số dư ${st.state && st.state.balance != null ? st.state.balance.toFixed(2) : "?"}`);
+    }
+  } catch (e) {
+    console.log(`[station-run] ⚠ không nạp được bot paper (${e.message.slice(0, 100)}) — bot bắt đầu vòng mới từ vốn ban đầu`);
+  }
   /* Cài đặt risk (vốn, % risk, RR) — chỉ khi có file station-settings.json trong repo.
    * Không có file thì engine dùng mặc định (vốn 10000, risk 1%, TP1 RR 1:2, TP2 RR 1:3). */
   try {
@@ -191,6 +207,30 @@ async function main() {
     }
   } else {
     console.log("[station-run] ⚠ không thấy file data/journal-247.json sau khi chạy collector");
+  }
+
+  /* ---------- 4b. Ghi trạng thái bot paper trạm (08/12/2026) ---------- */
+  /* Collector đã chốt state (gọn lịch sử) và ghi vào cùng file store. Đẩy lên
+   * heartbeat tram "paper-bot" để vòng 15 phút sau khôi phục đúng vị thế/equity. */
+  let botAfter = null;
+  try { botAfter = JSON.parse(storeAfter[PAPER_KEY] || "null"); } catch { botAfter = null; }
+  if (botAfter && botAfter.state) {
+    const stt = botAfter.state;
+    const metaBot = {
+      bot: botAfter, // đúng shape bot._save(): { config, state }
+      positions: Array.isArray(stt.positions) ? stt.positions.length : 0,
+      balance: stt.balance ?? null,
+      lenh: Array.isArray(stt.history) ? stt.history.length : 0,
+      cap_nhat: new Date().toISOString(),
+    };
+    if (DRY) {
+      console.log(`[station-run] DRY_RUN: sẽ ghi heartbeat paper-bot (${metaBot.positions} vị thế, số dư ${metaBot.balance}) — bỏ qua`);
+    } else {
+      await w.writeHeartbeat("paper-bot", metaBot);
+      console.log(`[station-run] bot paper trạm: ${metaBot.positions} vị thế · số dư ${metaBot.balance} · ${metaBot.lenh} lệnh đã đóng`);
+    }
+  } else {
+    console.log("[station-run] ⚠ không thấy trạng thái bot paper sau khi chạy collector");
   }
 
   /* ---------- 5. Chạy flow-collector gốc ---------- */

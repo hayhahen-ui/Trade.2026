@@ -15,6 +15,7 @@ const vm = require("vm");
 const { docKhoFlow } = require("./flow-store");
 const { docUniverseCache, luuUniverseCache, UNIVERSE_CACHE_TTL_MS } = require("./universe-cache"); // H2: cache universe 4h
 const { napKlineCache, luuKlineCache, klineCacheFetch } = require("./kline-file-cache"); // H3: cache nến 4h/1h trên file
+const PBT = require("./paperbot-station"); // 08/12/2026: bot paper TRẠM (hook in-process)
 
 const ROOT = path.join(__dirname, "..");
 const DATA_DIR = path.join(ROOT, "data");
@@ -160,6 +161,24 @@ async function main() {
    "assets/js/exchanges.js", "assets/js/derivatives.js", "assets/js/journal.js",
    "assets/js/neural.js", "assets/js/engine.js"].forEach(load);
 
+  /* ===== 08/12/2026 — BOT PAPER TRẠM ===================================
+   * Trước đây bot paper chỉ chạy trong tab trình duyệt (đọc SIGNAL_CACHE của
+   * engine trong tab), nên trạm 24/7 không đặt được lệnh nào. Nay bot chạy
+   * ngay trong tiến trình này, dùng CHÍNH class PaperBot của web (cùng luật
+   * kỷ luật/bracket/phí) và nhận tín hiệu qua hook in-process bên dưới.
+   * Trạng thái nằm trong lsMem[BOT_KEY] → ghi ra đĩa cùng luuStore() với journal. */
+  let botTram = null;
+  try {
+    botTram = PBT.khoiTao({ sandbox, run: (code) => vm.runInContext(code, ctx), load, lsMem });
+    await botTram.apDungConfig();
+    const dg = await botTram.danhGiaViThe(); // SL/TP/BE/cắt $ cho lệnh đang mở (vòng 15')
+    const cfgBt = botTram.bot.config;
+    console.log(`  🤖 paper-trạm: bật=${cfgBt.enabled !== false} · ${botTram.bot.state.positions.length} vị thế mở · ${cfgBt.san} x${cfgBt.donBay} ${cfgBt.mode} · cắt ${cfgBt.catLaiUsd ? "+$" + cfgBt.catLaiUsd : "tắt"}/${cfgBt.catLoUsd ? "-$" + cfgBt.catLoUsd : "tắt"} · vòng này đóng ${dg.dong}`);
+  } catch (e) {
+    botTram = null;
+    console.log(`  ⚠ paper-trạm không khởi động (${String(e.message || e).slice(0, 120)}) — vòng này KHÔNG đặt lệnh paper`);
+  }
+
   /* (F) 20/11/2026 — Liq Feed: cấp DataHub/DataHubBridge cho engine từ kho dòng tiền.
    * __docKhoFlow đọc lại file kho TƯƠI từ đĩa mỗi khi napLiqFeed() gọi (1 lần/vòng,
    * trước vòng quét). P1-3: đọc qua flow-store (JSON cũ + JSONL append-only).
@@ -237,6 +256,19 @@ async function main() {
     tomTat.push(`${coin}:${kq.verdict || "?"}${kq.score}`);
     const rec = JOURNAL.ghiNhan(kq);
     if (rec) console.log(`  📝 mới: ${coin} ${rec.side} @${rec.giaVao} điểm ${rec.diem}`);
+    /* 08/12/2026 — HOOK BOT TRẠM: đặt lệnh paper NGAY tại đây, đồng bộ, trước
+     * luuStore() và trước khi station-run đẩy `signals` lên Supabase — tức trước
+     * cả 2 đường relay Telegram (sender 5 phút + watcher poll journal 2 giây).
+     * Lỗi hook không được làm hỏng vòng quét. */
+    if (rec && botTram) {
+      try {
+        const rBot = await botTram.sauTinHieu(kq, rec);
+        if (rBot.daMo) console.log(`  🤖 [paper-trạm] MỞ ${kq.side.toUpperCase()} ${coin} @ live ${rBot.gia}`);
+        else if (rBot.lyDo) console.log(`  🤖 [paper-trạm] bỏ qua ${coin}: ${rBot.lyDo}`);
+      } catch (e) {
+        console.log(`  ⚠ [paper-trạm] hook lỗi (${coin}): ${String(e.message || e).slice(0, 120)}`);
+      }
+    }
     // theo dõi setup tốt nhất trong ngày (có plan hợp lệ)
     const p = kq.plan;
     if (p && p.entry > 0 && p.sl > 0 && p.tp1 > 0 && (kq.score || 0) > (bestSetup.diem || -1)) {
@@ -292,6 +324,13 @@ async function main() {
     })),
   };
   fs.mkdirSync(DATA_DIR, { recursive: true });
+  /* 08/12/2026 — gọn + chốt trạng thái bot paper TRƯỚC luuStore() để state (vị thế,
+   * equity, lịch sử) nằm trong cùng lần ghi đĩa với bản ghi journal. */
+  let payloadBot = null;
+  if (botTram) {
+    try { payloadBot = botTram.chot("collector-247"); }
+    catch (e) { console.log(`  ⚠ [paper-trạm] chốt state lỗi: ${String(e.message || e).slice(0, 120)}`); }
+  }
   luuStore();
   // B-20: ghi payload 1 lần — meta.bytes = cỡ payload chưa có meta (như stat cũ).
   payload.meta = {
@@ -304,6 +343,12 @@ async function main() {
     chuThich: "file công khai (nhánh data) + kho server",
   };
   fs.writeFileSync(PUBLIC_PATH, JSON.stringify(payload));
+  /* 08/12/2026 — payload bot paper cho web (nhánh data). Không chứa gì bí mật:
+   * chỉ lệnh ẢO + cấu hình + equity. */
+  if (payloadBot && botTram) {
+    const out = botTram.ghiPayload(payloadBot);
+    console.log(`  🤖 paper-trạm: equity ${payloadBot.thongKe?.equity ?? "?"} · ${payloadBot.positions.length} mở · data/paper-bot.json ${out.ok ? "OK" : "LỖI"}`);
+  }
   console.log(`  quét: ${tomTat.join(" ")}`);
   console.log(`  journal: ${ds.length} bản ghi | chấm: ${cham.ok}/${cham.tong} (lỗi ${cham.loi})`);
   console.log(`  xong trong ${((Date.now() - batDau) / 1000).toFixed(0)}s → ${PUBLIC_PATH}`);
