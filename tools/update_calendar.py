@@ -29,6 +29,27 @@ v3.1 (30/11/2026): Vercel production đóng băng — file lịch vẫn được
       15:00 30/11: đã ngắt + nối lại GitHub trên Vercel (deploy hook cũ bị xóa
       theo); commit này kiểm tra trigger sau khi nối lại.
 
+v4.0 (08/12/2026): TE redesign trang lịch (Tailwind) — cron 13:15 và 19:15
+      FAIL liên tiếp: trang vẫn trả HTTP 200 nhưng `tr[data-id]` biến mất
+      (0 dòng), HTML tĩnh 58KB không chứa dòng sự kiện nào, socket.io probe
+      403. Trang mới render dòng dạng `tr.calendar-row[data-event-id]` và
+      lấy dữ liệu từ backend JSON riêng của trang:
+          GET backend.tradingeconomics.com/calendar
+              ?importance=1&group=g20&range=recent&timezone=420
+      Endpoint này chặn request trực tiếp (curl → CloudFront 403, Playwright
+      ctx.request → 403) và chỉ trả 200 khi gọi từ trong phiên trang
+      (fetch với credentials:'include' — cookie aws-waf-token do trang cấp).
+      Vì vậy script vẫn mở trang bằng Chrome, rồi fetch JSON backend từ
+      trong page context; parse JSON thay vì parse HTML. Schema đầu ra giữ
+      nguyên 100% (build_sheets/ghi_atomic không đổi). Ánh xạ trường:
+      date(UTC ISO) → Date/Time UTC · iso2 → CountryCode · country → Country
+      · event → Event · actual → Actual · previous (+ " ®" khi revised khác
+      previous) → Previous · forecast → Consensus · teForecast → Forecast
+      · importance 1/2/3 → Impact ★/★★/★★★ · event.lower() → EventKey
+      · url → DetailURL. Kiểm chứng 08/12: 579 sự kiện, 11 ngày
+      (2026-12-07 → 2026-12-18), ★ 388 / ★★ 148 / ★★★ 43; FOMC/Fed
+      09/12 19:00 UTC (= 10/12 02:00 VN) có mặt, importance 3.
+
 Lưu ý: trang TE ẩn danh trả giờ UTC → file ghi timezone "UTC";
 app tự quy đổi sang giờ Việt Nam (UTC+7) khi hiển thị/phân tích.
 """
@@ -42,12 +63,15 @@ import re
 import sys
 import tempfile
 import time
-import urllib.request
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 SOURCE_URL = "https://tradingeconomics.com/calendar"
+# Endpoint JSON riêng của trang lịch (trang tự gọi khi load; xem v4.0 ở trên).
+# timezone=420 là UTC+7 (phút) — khớp múi giờ trình duyệt của user VN.
+BACKEND_URL = ("https://backend.tradingeconomics.com/calendar"
+               "?importance=1&group=g20&range=recent&timezone=420")
 OUT_JSON = BASE_DIR / "data" / "economic_calendar_data.json"
 STAR = "★"
 VN_TZ = timezone(timedelta(hours=7))
@@ -80,156 +104,133 @@ def _proxy_config() -> dict | None:
     return cfg
 
 
-def fetch_html_chrome(url: str = SOURCE_URL, timeout_ms: int = 90000) -> str:
-    """Mở trang bằng Chrome headless (Playwright), chờ bảng lịch render rồi
-    trả HTML đã render. TE render lịch bằng JS nên HTML tĩnh không có dòng nào.
-    Ném lỗi khi: không có Playwright, Chrome lỗi, hoặc hết timeout không thấy
-    dòng sự kiện nào (caller sẽ fallback sang urllib rồi mới exit 1)."""
+def fetch_events_chrome(url: str = SOURCE_URL, tries: int = 2) -> list[dict]:
+    """Mở trang lịch bằng Chrome headless (Playwright) để lấy cookie phiên
+    (aws-waf-token), rồi fetch JSON backend từ trong page context
+    (credentials:'include'). Trả danh sách event thô của backend.
+    Ném RuntimeError khi: không có Playwright, Chrome lỗi, backend không
+    trả 200 / payload sai / quá ít sự kiện (caller giữ file cũ, exit 1)."""
     from playwright.sync_api import sync_playwright  # noqa: PLC0415 — import lười: chỉ cần khi chạy Chrome
 
-    with sync_playwright() as p:
-        launch_args = ["--no-sandbox", "--disable-dev-shm-usage",
-                       # Giảm dấu vết tự động hoá: TE chặn headless shell và có
-                       # thể chặn cả Chrome bị gắn cờ webdriver (kiểm chứng
-                       # trên runner sau lần #186 timeout 60s không thấy dòng).
-                       "--disable-blink-features=AutomationControlled"]
-        if os.environ.get("TE_IGNORE_CERT_ERRORS") == "1":
-            # Chỉ dùng khi chạy sau proxy MITM tự ký (vd VM dev): proxy thay
-            # chứng chỉ bằng CA riêng nên Chrome không tin. Trên Actions để
-            # mặc định tắt để giữ xác thực TLS đầy đủ.
-            launch_args.append("--ignore-certificate-errors")
-        # channel="chromium": dùng bản Chrome đầy đủ thay vì headless shell.
-        # TE trả 403 "Access denied" cho headless shell nhưng cho Chrome đầy
-        # đủ chạy headless qua (kiểm chứng 23/11: shell → 403, full → 547 dòng).
-        browser = p.chromium.launch(headless=True, channel="chromium",
-                                    args=launch_args, proxy=_proxy_config())
+    last_err: Exception | None = None
+    for attempt in range(tries):
         try:
-            page = browser.new_page(user_agent=UA, viewport={"width": 1280, "height": 900})
-            resp = page.goto(url, wait_until="domcontentloaded", timeout=timeout_ms)
-            http_status = resp.status if resp else None
-            try:
-                page.wait_for_selector("tr[data-id]", timeout=90000)
-            except Exception:
-                # Chẩn đoán để biết runner thấy gì: 403/captcha hay chỉ chậm.
-                title = page.title()
+            with sync_playwright() as p:
+                launch_args = ["--no-sandbox", "--disable-dev-shm-usage",
+                               # Giảm dấu vết tự động hoá: TE chặn headless shell và có
+                               # thể chặn cả Chrome bị gắn cờ webdriver.
+                               "--disable-blink-features=AutomationControlled"]
+                if os.environ.get("TE_IGNORE_CERT_ERRORS") == "1":
+                    # Chỉ dùng khi chạy sau proxy MITM tự ký (vd VM dev): proxy thay
+                    # chứng chỉ bằng CA riêng nên Chrome không tin. Trên Actions để
+                    # mặc định tắt để giữ xác thực TLS đầy đủ.
+                    launch_args.append("--ignore-certificate-errors")
+                # channel="chromium": dùng bản Chrome đầy đủ thay vì headless shell.
+                # TE trả 403 "Access denied" cho headless shell (kiểm chứng 23/11).
+                browser = p.chromium.launch(headless=True, channel="chromium",
+                                            args=launch_args, proxy=_proxy_config())
                 try:
-                    body = page.inner_text("body")[:300].replace("\n", " | ")
-                except Exception:
-                    body = "<không đọc được body>"
-                # Dữ liệu lịch KHÔNG đi qua REST API mà qua Socket.IO live
-                # tới io.tradingeconomics.com (key=moon) — kiểm tra riêng
-                # host này có với tới được từ runner không.
-                import urllib.request as _u
-                probe_url = ("https://io.tradingeconomics.com/socket.io/?key=moon"
-                             "&url=%2Fcalendar&EIO=4&transport=polling&t=probe")
-                try:
-                    _req = _u.Request(probe_url, headers={"User-Agent": UA})
-                    with _u.urlopen(_req, timeout=15) as _r:
-                        sock_diag = (f"socket.io probe HTTP {_r.status} "
-                                     f"body={_r.read(120)!r}")
-                except Exception as _e:
-                    sock_diag = f"socket.io probe LỖI: {_e!r}"[:300]
-                raise RuntimeError(
-                    f"Chrome chờ dòng sự kiện timeout 90s "
-                    f"(HTTP {http_status}, title={title!r}, body={body!r}; "
-                    f"{sock_diag})")
-            page.wait_for_timeout(3000)  # chờ các dòng tải muộn render xong
-            html = page.content()
-            if html.count("data-id=") < 20:
-                raise RuntimeError(f"Chrome render xong nhưng chỉ thấy {html.count('data-id=')} data-id")
-            return html
-        finally:
-            browser.close()
-
-
-def fetch_html_urllib(url: str = SOURCE_URL, tries: int = 3) -> str:
-    """Fetch có retry + exponential backoff. Hết tries thì ném lỗi (caller giữ file cũ)."""
-    last_err = None
-    for i in range(tries):
-        try:
-            req = urllib.request.Request(url, headers={
-                "User-Agent": UA,
-                "Accept-Language": "en-US,en;q=0.9",
-                "Accept": "text/html,application/xhtml+xml",
-            })
-            with urllib.request.urlopen(req, timeout=30) as resp:
-                return resp.read().decode("utf-8", errors="ignore")
-        except Exception as e:  # noqa: BLE001 — mạng có đủ loại lỗi, retry hết
+                    page = browser.new_page(user_agent=UA, viewport={"width": 1280, "height": 900})
+                    events = None
+                    # Cách 1: chặn response XHR backend của chính trang (1 request
+                    # duy nhất, không cần fetch thêm). expect_response phải bọc
+                    # quanh goto để không trượt request khi trang load nhanh.
+                    try:
+                        with page.expect_response(
+                            lambda r: ("backend.tradingeconomics.com/calendar" in r.url
+                                       and r.status == 200),
+                            timeout=90000,
+                        ) as resp_info:
+                            page.goto(url, wait_until="domcontentloaded", timeout=90000)
+                        payload = json.loads(resp_info.value.text())
+                        if payload.get("status") == "success" and isinstance(payload.get("data"), list):
+                            events = payload["data"]
+                    except Exception as e1:  # noqa: BLE001 — rớt sang cách 2
+                        last_err = e1
+                    # Cách 2: fetch lại từ trong page sau khi trang ổn định
+                    # (cookie WAF đã cấp). Fetch ngay sau domcontentloaded
+                    # thất bại vì phiên chưa sẵn sàng ("Failed to fetch").
+                    if events is None:
+                        page.wait_for_timeout(8000)
+                        res = page.evaluate(
+                            """async (apiUrl) => {
+                                try {
+                                    const r = await fetch(apiUrl, {credentials: 'include'});
+                                    const t = await r.text();
+                                    if (r.status !== 200)
+                                        return {ok: false, status: r.status, head: t.slice(0, 200)};
+                                    let j;
+                                    try { j = JSON.parse(t); }
+                                    catch (e) { return {ok: false, status: r.status, head: 'JSON parse: ' + e.message}; }
+                                    if (j.status !== 'success' || !Array.isArray(j.data))
+                                        return {ok: false, status: r.status, head: 'bad payload: ' + t.slice(0, 200)};
+                                    return {ok: true, status: 200, data: j.data};
+                                } catch (e) {
+                                    return {ok: false, status: 0, head: 'fetch error: ' + e.message};
+                                }
+                            }""",
+                            BACKEND_URL,
+                        )
+                        if not res.get("ok"):
+                            raise RuntimeError(
+                                f"backend JSON lỗi (HTTP {res.get('status')}: {res.get('head')})")
+                        events = res["data"]
+                    if len(events) < 20:
+                        raise RuntimeError(f"backend chỉ trả {len(events)} sự kiện")
+                    return events
+                finally:
+                    browser.close()
+        except Exception as e:  # noqa: BLE001 — mọi lỗi đều thử lại 1 lần rồi mới fail
             last_err = e
-            if i < tries - 1:
-                time.sleep(2 ** i * 5)  # 5s, 10s
-    raise RuntimeError(f"Không tải được {url} sau {tries} lần thử: {last_err}")
-
-
-def fetch_html(url: str = SOURCE_URL, use_chrome: bool = True) -> str:
-    """Chrome trước, urllib sau. Chrome lỗi (không có Playwright/Chrome, timeout,
-    render không ra dòng) thì thử urllib; cả hai lỗi thì ném RuntimeError
-    (caller giữ file cũ, exit 1)."""
-    last_err = None
-    if use_chrome:
-        try:
-            return fetch_html_chrome(url)
-        except Exception as e:  # noqa: BLE001 — mọi lỗi Chrome đều fallback urllib
-            last_err = e
-            print(f"CẢNH BÁO: Chrome fetch lỗi ({e}) — thử lại bằng urllib.", file=sys.stderr)
-    try:
-        return fetch_html_urllib(url)
-    except Exception as e:  # noqa: BLE001
-        last_err = e
-    raise RuntimeError(f"Không tải được {url}: {last_err}")
+            if attempt < tries - 1:
+                time.sleep(5)
+    raise RuntimeError(f"Không lấy được JSON backend sau {tries} lần thử: {last_err}")
 
 
 def clean(s: str) -> str:
-    # unescape: page.content() serialize lại DOM nên '&' thành '&amp;'
-    # (file cũ từ HTML tĩnh không có entity này — giữ dữ liệu sạch như cũ)
     return unescape(re.sub(r"\s+", " ", s or "").strip())
 
 
-def field(chunk: str, fid: str) -> str:
-    m = re.search(r"id=['\"]" + fid + r"['\"][^>]*>([^<]*)<", chunk)
-    return clean(m.group(1)) if m else ""
-
-
-def split_row_chunks(html: str) -> list[str]:
-    """Tách từng dòng sự kiện. KHÔNG dùng .*?</tr> vì TE lồng <table> con
-    trong ô quốc gia (thẻ </tr> con sẽ cắt cụt dòng trước cột Actual).
-    → cắt theo vị trí thẻ <tr data-id> kế tiếp."""
-    starts = [m.start() for m in re.finditer(r"<tr[^>]*data-id", html)]
-    chunks = []
-    for i, s in enumerate(starts):
-        end = starts[i + 1] if i + 1 < len(starts) else min(len(html), s + 20000)
-        chunks.append(html[s:end])
-    return chunks
-
-
-def parse_rows(html: str) -> list[dict]:
+def parse_events(events: list[dict]) -> list[dict]:
+    """Ánh xạ event JSON của backend TE sang schema dòng cũ (xem v4.0)."""
     rows: list[dict] = []
-    for chunk in split_row_chunks(html):
-        attr = lambda name: (re.search(name + r"=['\"]([^'\"]*)['\"]", chunk) or [None, ""])[1]
-        date_m = re.search(r"class=['\"][^'\"]*\b(\d{4}-\d{2}-\d{2})\b", chunk)
-        imp_m = re.search(r"calendar-date-(\d)[^>]*>\s*([^<]*)", chunk)
-        iso_m = re.search(r"calendar-iso[^>]*>\s*([A-Za-z]{2,3})\s*<", chunk)
-        country_m = re.search(r"title=\"([^\"]+)\"\s+class=['\"]flag", chunk) or \
-                    re.search(r"<div\s+title=\"([^\"]+)\"", chunk)
-        event_m = re.search(r"calendar-event[^>]*>([^<]+)<", chunk)
-        importance = int(imp_m.group(1)) if imp_m else 0
+    for e in events:
+        try:
+            importance = int(e.get("importance") or 0)
+        except (TypeError, ValueError):
+            importance = 0
         if importance < 1:
             continue
-        data_url = attr("data-url")
+        dt_raw = str(e.get("date") or e.get("utc") or "")
+        try:
+            dt = datetime.fromisoformat(dt_raw.replace("Z", "+00:00"))
+        except ValueError:
+            continue
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        dt = dt.astimezone(timezone.utc)
+        event = clean(str(e.get("event") or ""))
+        if not event:
+            continue
+        prev = clean(str(e.get("previous") or ""))
+        revised = clean(str(e.get("revised") or ""))
+        if prev and revised and revised != prev:
+            prev = prev + " ®"
+        url = str(e.get("url") or "")
         rows.append({
             "Sheet": "Recent",
-            "Date": date_m.group(1) if date_m else "",
-            "Time": clean(imp_m.group(2)) if imp_m else "",
-            "Country": clean(country_m.group(1)) if country_m else "",
-            "CountryCode": clean(iso_m.group(1)).upper() if iso_m else "",
-            "Event": clean(event_m.group(1)) if event_m else clean(attr("data-event")).title(),
-            "Actual": field(chunk, "actual"),
-            "Previous": field(chunk, "previous"),
-            "Consensus": field(chunk, "consensus"),
-            "Forecast": field(chunk, "forecast"),
-            "Impact": STAR * importance,
-            "EventKey": unescape(attr("data-event")),
-            "DetailURL": ("https://tradingeconomics.com" + data_url) if data_url.startswith("/") else data_url,
+            "Date": dt.strftime("%Y-%m-%d"),
+            "Time": dt.strftime("%I:%M %p"),
+            "Country": clean(str(e.get("country") or "")),
+            "CountryCode": clean(str(e.get("iso2") or "")).upper(),
+            "Event": event,
+            "Actual": clean(str(e.get("actual") or "")),
+            "Previous": prev,
+            "Consensus": clean(str(e.get("forecast") or "")),
+            "Forecast": clean(str(e.get("teForecast") or "")),
+            "Impact": STAR * min(importance, 3),
+            "EventKey": event.lower(),
+            "DetailURL": ("https://tradingeconomics.com" + url) if url.startswith("/") else url,
             "Timezone": "UTC",
         })
     return rows
@@ -290,16 +291,19 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", default=str(OUT_JSON))
     ap.add_argument("--no-chrome", action="store_true",
-                    help="Bỏ qua Chrome headless, chỉ dùng urllib (đường cũ, TE giờ trả 0 dòng)")
+                    help="Không còn hỗ trợ: backend TE chỉ trả dữ liệu trong phiên trình duyệt (request trực tiếp → 403)")
     args = ap.parse_args()
+    if args.no_chrome:
+        print("LỖI: --no-chrome không còn hỗ trợ — backend TE chặn request trực tiếp, cần Chrome để lấy cookie phiên.", file=sys.stderr)
+        return 1
     try:
-        html = fetch_html(use_chrome=not args.no_chrome)
+        events = fetch_events_chrome()
     except RuntimeError as e:
         print(f"LỖI: {e} — giữ nguyên file cũ, không ghi đè.", file=sys.stderr)
         return 1
-    rows = parse_rows(html)
+    rows = parse_events(events)
     if len(rows) < 20:
-        print(f"CẢNH BÁO: chỉ parse được {len(rows)} dòng — TE có thể đã đổi cấu trúc hoặc chặn IP.", file=sys.stderr)
+        print(f"CẢNH BÁO: chỉ parse được {len(rows)} dòng — TE có thể đã đổi API.", file=sys.stderr)
         if not rows:
             return 1
     payload = {
