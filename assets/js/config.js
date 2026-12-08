@@ -15,8 +15,8 @@ const SIRO_VERSION = "1.0.0"; // giữ tương thích ngược với state cũ
  * "Lưu cấu hình lên trạm" báo ❌ và web fallback đọc config trong paper-bot.json).
  * KHÔNG dán service_role key vào đây — key đó bỏ qua RLS. */
 const TRAM_SUPABASE = {
-  URL: "",      // vd "https://abcdefgh.supabase.co"  (không có dấu / ở cuối)
-  ANON_KEY: "", // vd "sb_publishable_..." hoặc anon key eyJ...
+  URL: "https://fagveiomuwuyuzzeepvk.supabase.co",
+  ANON_KEY: "sb_publishable_QiE2QyCI3Bm00OFff8L1EA_7J3vZCTK",
 };
 
 /* ---------- Watchlist (hồ sơ Mr.Bit) ---------- */
