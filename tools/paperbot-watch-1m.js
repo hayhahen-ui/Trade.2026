@@ -28,7 +28,7 @@ const PBT = require("./paperbot-station");
 const { layKhoa } = require("./paperbot-store-lock");
 
 const ROOT = path.join(__dirname, "..");
-const STORE_PATH = path.join(ROOT, ".journal-247-store.json");
+const STORE_PATH = path.join(ROOT, "data", ".journal-247-store.json"); // cùng collector-247 (DATA_DIR=data); SAI đường = watcher mù vị thế (bug 08/12/2026)
 const PAYLOAD_PATH = path.join(ROOT, "data", "paper-bot.json");
 const GIOI_HAN_MS = 50 * 1000; // cron 1 phút → chừa 10s cho lần chạy sau
 const BOT_KEY = PBT.BOT_KEY;

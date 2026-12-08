@@ -107,6 +107,10 @@ async function main() {
     W.khacCauHinh({ catLaiUsd: 5, _nguonCauHinh: "supabase" }, { catLaiUsd: 5, _nguonCauHinh: null }) === false);
   ok("khacCauHinh: đổi catLoUsd → tính là đổi", W.khacCauHinh({ catLoUsd: 2 }, { catLoUsd: 0 }) === true);
   ok("khacCauHinh: chưa có config cũ → cần đẩy", W.khacCauHinh(null, { catLoUsd: 2 }) === true);
+  ok("STORE_PATH mặc định = data/.journal-247-store.json (cùng collector-247)",
+    W.STORE_PATH === path.join(ROOT, "data", ".journal-247-store.json"), W.STORE_PATH);
+  ok("PAYLOAD_PATH mặc định = data/paper-bot.json",
+    W.PAYLOAD_PATH === path.join(ROOT, "data", "paper-bot.json"), W.PAYLOAD_PATH);
 
   /* ---------- 1. Không có vị thế → thoát sớm ---------- */
   console.log("\n[1] Không có vị thế mở → thoát sớm, không gọi giá, không ghi file");
