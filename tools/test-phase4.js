@@ -298,8 +298,8 @@ async function testH9() {
 async function testH8() {
   console.log("[H8] dist minified + defer");
   const idx = doc("index.html");
-  const distFiles = [...idx.matchAll(/<script defer src="assets\/dist\/([^"]+?)\.js\?v=2\.17\.5"><\/script>/g)].map((m) => m[1] + ".js");
-  ok(distFiles.length === 30, "H8-1 index.html nạp đủ 30 file dist với defer + ?v=2.17.5", "n=" + distFiles.length);
+  const distFiles = [...idx.matchAll(/<script defer src="assets\/dist\/([^"]+?)\.js\?v=2\.17\.6"><\/script>/g)].map((m) => m[1] + ".js");
+  ok(distFiles.length === 30, "H8-1 index.html nạp đủ 30 file dist với defer + ?v=2.17.6", "n=" + distFiles.length);
   let parseLoi = [];
   for (const name of distFiles) {
     try { new vm.Script(doc("assets/dist/" + name), { filename: name }); }
