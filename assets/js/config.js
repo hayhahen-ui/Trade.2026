@@ -7,6 +7,18 @@ const APP_VERSION = "2.17.5"; // v2.17.5: Panel fix 404 workflow (chua co file =
 const APP_NAME = "Trade.2026";
 const SIRO_VERSION = "1.0.0"; // giữ tương thích ngược với state cũ
 
+/* ---------- Trạm 24/7: Supabase (CHỈ dùng cho cấu hình bot paper) ----------
+ * Web đọc/ghi bảng `paperbot_config` bằng REST + anon key (không cần supabase-js).
+ * Anon key là key CÔNG KHAI theo thiết kế Supabase: RLS chỉ mở đúng bảng cấu hình
+ * bot paper (không tiền thật, không bí mật), và trạm kẹp biên mọi giá trị.
+ * ĐIỀN Ở BƯỚC DEPLOY (build/deploy điền 2 giá trị dưới đây; để trống thì nút
+ * "Lưu cấu hình lên trạm" báo ❌ và web fallback đọc config trong paper-bot.json).
+ * KHÔNG dán service_role key vào đây — key đó bỏ qua RLS. */
+const TRAM_SUPABASE = {
+  URL: "",      // vd "https://abcdefgh.supabase.co"  (không có dấu / ở cuối)
+  ANON_KEY: "", // vd "sb_publishable_..." hoặc anon key eyJ...
+};
+
 /* ---------- Watchlist (hồ sơ Mr.Bit) ---------- */
 const WATCHLIST_CORE = ["BTC", "ETH", "SOL", "BNB", "DOGE", "DYDX"];
 const WATCHLIST_PHU  = ["ARB", "OP", "RUNE", "FET", "INJ", "TIA", "SEI", "SUI", "WIF"];

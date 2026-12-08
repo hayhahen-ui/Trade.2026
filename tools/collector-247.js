@@ -16,6 +16,7 @@ const { docKhoFlow } = require("./flow-store");
 const { docUniverseCache, luuUniverseCache, UNIVERSE_CACHE_TTL_MS } = require("./universe-cache"); // H2: cache universe 4h
 const { napKlineCache, luuKlineCache, klineCacheFetch } = require("./kline-file-cache"); // H3: cache nến 4h/1h trên file
 const PBT = require("./paperbot-station"); // 08/12/2026: bot paper TRẠM (hook in-process)
+const { layKhoa } = require("./paperbot-store-lock"); // 08/12/2026: khóa store chung với watcher 1'
 
 const ROOT = path.join(__dirname, "..");
 const DATA_DIR = path.join(ROOT, "data");
@@ -77,6 +78,12 @@ async function layUniverseTuDong() {
   }
 }
 const PUSH_MOI_GIO_MS = 60 * 60 * 1000;
+
+/* 08/12/2026 — khóa store đang giữ trong vòng này (null = chưa giữ). Nhả bằng
+ * handler "exit" để process.exit() giữa vòng (STORAGE_FULL, lỗi ném ra) không
+ * để lại khóa mồ côi bắt watcher chờ hết 10 phút stale. */
+let KHOA_STORE = null;
+process.on("exit", () => { if (KHOA_STORE) { try { KHOA_STORE.giaiPhong(); } catch (e) {} KHOA_STORE = null; } });
 
 /* ---------- Stub browser API ---------- */
 const lsMem = {};
@@ -154,6 +161,15 @@ async function main() {
     process.exit(2);
   }
   if (khoBytes >= JOURNAL_CB) console.log(`[collector-247] STORAGE_WARN: kho ${Math.round(khoBytes / 1024)}KB gần đầy`);
+  /* 08/12/2026 — KHÓA STORE (dùng chung với watcher thoát lệnh 1 phút). Giữ từ
+   * napStore() tới sau luuStore(): watcher thấy khóa thì bỏ lượt, không ghi đè
+   * mất lệnh vừa đóng. Không lấy được khóa → bỏ vòng này (cron 15' chạy lại). */
+  const khoa = layKhoa({ viec: "collector-247" });
+  if (!khoa.ok) {
+    console.log(`[collector-247] bỏ vòng: ${khoa.lyDo}`);
+    return;
+  }
+  KHOA_STORE = khoa; // nhả khóa cả khi process.exit() ở giữa vòng (handler bên dưới)
   const n0 = napStore();
   console.log(`  store: ${n0} keys`);
 
@@ -169,7 +185,8 @@ async function main() {
    * Trạng thái nằm trong lsMem[BOT_KEY] → ghi ra đĩa cùng luuStore() với journal. */
   let botTram = null;
   try {
-    botTram = PBT.khoiTao({ sandbox, run: (code) => vm.runInContext(code, ctx), load, lsMem });
+    // Cấu hình: Supabase (bảng paperbot_config) → file GitHub → mặc định trạm.
+    botTram = PBT.khoiTao({ sandbox, run: (code) => vm.runInContext(code, ctx), load, lsMem, docCfg: () => PBT.docConfigNguon() });
     await botTram.apDungConfig();
     const dg = await botTram.danhGiaViThe(); // SL/TP/BE/cắt $ cho lệnh đang mở (vòng 15')
     const cfgBt = botTram.bot.config;
@@ -260,6 +277,7 @@ async function main() {
      * luuStore() và trước khi station-run đẩy `signals` lên Supabase — tức trước
      * cả 2 đường relay Telegram (sender 5 phút + watcher poll journal 2 giây).
      * Lỗi hook không được làm hỏng vòng quét. */
+    if (KHOA_STORE) KHOA_STORE.lamMoi(); // nhịp tim: vòng quét dài > 10' không bị coi là khóa stale
     if (rec && botTram) {
       try {
         const rBot = await botTram.sauTinHieu(kq, rec);
@@ -332,6 +350,7 @@ async function main() {
     catch (e) { console.log(`  ⚠ [paper-trạm] chốt state lỗi: ${String(e.message || e).slice(0, 120)}`); }
   }
   luuStore();
+  if (KHOA_STORE) { KHOA_STORE.giaiPhong(); KHOA_STORE = null; } // store đã ghi xong → watcher 1' được chạy
   // B-20: ghi payload 1 lần — meta.bytes = cỡ payload chưa có meta (như stat cũ).
   payload.meta = {
     bytes: Buffer.byteLength(JSON.stringify(payload), "utf8"),

@@ -13,3 +13,4 @@ data/news-assessment-meta.jsonl
 data/news2-state.json
 data/exception-news.jsonl
 data/drift-2h.json
+data/.paperbot-store.lock

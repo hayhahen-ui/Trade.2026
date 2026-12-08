@@ -25,7 +25,7 @@ const ok = (ten, dieuKien, chiTiet = "") => {
 };
 
 /* ---------- Sandbox y hệt collector-247 (cùng 9 file + bot.js) ---------- */
-function dungTram({ fileKhoiTao, giaGia = {} } = {}) {
+function dungTram({ fileKhoiTao, giaGia = {}, docCfg } = {}) {
   const lsMem = {};
   const sandbox = {
     console, setTimeout, clearTimeout, setInterval, clearInterval,
@@ -59,7 +59,7 @@ function dungTram({ fileKhoiTao, giaGia = {} } = {}) {
       for (const c of coins) if (giaGia[c] > 0) ra[c] = giaGia[c];
       return ra;
     },
-    docCfg: async () => null,
+    docCfg: docCfg || (async () => null),
     log: () => {},
   });
   return { tram, lsMem, sandbox, run, load, ctx };
@@ -342,6 +342,162 @@ async function main() {
   ok("bảng có ngưỡng cắt $ +$6.00 / −$4.00", chu6.includes("+$6.00 / −$4.00"), chu6.slice(0, 200));
   const form = t6.sandbox.document.getElementById("pbt-catlo");
   ok("form cấu hình có ô cắt lỗ $", !!form, String(!!form));
+
+  /* ---------- 6b. Thẻ cấu hình trên tab Bot: chữ mới + nút chạy thật ---------- */
+  const chuCua = (n) => (n && n.textContent ? n.textContent : "") +
+    ((n && n.children) || []).map((c) => (c && c.text != null ? String(c.text) : chuCua(c))).join("");
+  const timNut = (n, needle) => {
+    if (!n) return null;
+    if (String(n.tagName).toUpperCase() === "BUTTON" && chuCua(n).includes(needle)) return n;
+    for (const c of n.children || []) { const r = timNut(c, needle); if (r) return r; }
+    return null;
+  };
+  ok("tiêu đề thẻ ghi rõ thoát lệnh 1 phút", chuCua(goc).includes("thoát lệnh trong 1 phút"));
+  ok("ghi chú trạm nói số liệu tươi 1–2 phút", chuCua(goc).includes("tươi trong 1–2 phút"));
+  const nutTai = timNut(goc, "Tải lại từ trạm");
+  const nutLuu = timNut(goc, "Lưu cấu hình lên trạm");
+  ok("có nút Lưu + nút Tải lại", !!nutTai && !!nutLuu);
+
+  const cfgSupa = { id: 1, enabled: true, san: "BINANCE", mode: "isolated", donBay: 25, riskPct: 3,
+    minRR: 2, maxViThe: 2, loNgayMaxPct: 3, cooldownPhut: 0, catLaiUsd: 0, catLoUsd: 0 };
+  t6.sandbox.BRIDGE.docPaperbotConfigSupa = async () => ({ ok: true, cfg: cfgSupa });
+  await nutTai.onclick();
+  const cfgSauTai = t6.run("PBT_STATE.cfg");
+  ok("Tải lại từ trạm: form lấy cấu hình Supabase (lev 25, risk 3)", cfgSauTai.donBay === 25 && cfgSauTai.riskPct === 3, JSON.stringify(cfgSauTai).slice(0, 100));
+  ok("Tải lại từ trạm: giữ 0 = tắt (cooldown/cắt $)", cfgSauTai.cooldownPhut === 0 && cfgSauTai.catLaiUsd === 0 && cfgSauTai.catLoUsd === 0,
+    `${cfgSauTai.cooldownPhut}/${cfgSauTai.catLaiUsd}/${cfgSauTai.catLoUsd}`);
+  ok("Tải lại từ trạm: báo đã tải từ Supabase", /đã tải cấu hình đang lưu trên trạm/.test(t6.run("PBT_STATE.thongBao")), String(t6.run("PBT_STATE.thongBao")));
+
+  let daGui = null;
+  t6.sandbox.BRIDGE.ghiPaperbotConfigSupa = async (c) => { daGui = { ...c }; return { ok: true, luc: new Date().toISOString() }; };
+  await timNut(goc, "Lưu cấu hình lên trạm").onclick();
+  ok("Lưu: gửi đúng cấu hình form (có 0) lên Supabase", daGui && daGui.donBay === 25 && daGui.cooldownPhut === 0 && daGui.catLoUsd === 0, JSON.stringify(daGui || {}).slice(0, 100));
+  ok("Lưu: thông báo đúng câu spec",
+    t6.run("PBT_STATE.thongBao") === "✅ đã ghi cấu hình — trạm áp ở vòng 15' kế tiếp, thoát lệnh áp trong 1 phút",
+    String(t6.run("PBT_STATE.thongBao")));
+
+  t6.sandbox.BRIDGE.ghiPaperbotConfigSupa = async () => ({ ok: false, loi: "ghi Supabase: HTTP 401" });
+  await timNut(goc, "Lưu cấu hình lên trạm").onclick();
+  ok("Lưu lỗi: ❌ + lý do, không lộ key", /^❌ ghi Supabase: HTTP 401$/.test(t6.run("PBT_STATE.thongBao")), String(t6.run("PBT_STATE.thongBao")));
+
+  /* ---------- 7. Cấu hình qua Supabase (bỏ PAT) ---------- */
+  console.log("\n[7] Cấu hình Supabase — nguồn, fallback, clamp, 0 = tắt");
+
+  /* 7a. Reader Supabase: chỉ nhận đúng dòng id=1, lỗi/trống → null */
+  const giaLap = (kq) => async () => (kq instanceof Error ? Promise.reject(kq) : kq);
+  const rJson = (obj, status = 200) => ({ ok: status < 400, status, json: async () => obj });
+
+  const rowThat = { id: 1, enabled: true, san: "binance", mode: "isolated", donBay: 25, riskPct: 3,
+    minRR: 2, maxViThe: 2, loNgayMaxPct: 3, cooldownPhut: 15, catLaiUsd: 0, catLoUsd: 0,
+    cap_nhat: "2026-12-08T00:00:00Z" };
+  let urlGoi = null;
+  const sb = await PBT.docConfigSupabase({
+    url: "https://sb.test/", key: "sb_publishable_abc",
+    fetchImpl: async (u, opt) => { urlGoi = { u, opt }; return rJson([rowThat]); },
+  });
+  ok("đọc được dòng cấu hình từ Supabase", !!sb && sb.id === 1 && sb.donBay === 25, JSON.stringify(sb || {}).slice(0, 80));
+  ok("gọi đúng REST PostgREST (không gắn &t= gây PGRST100, chống cache bằng no-store)",
+    urlGoi && urlGoi.u === "https://sb.test/rest/v1/paperbot_config?id=eq.1&select=*" && urlGoi.opt.cache === "no-store",
+    String(urlGoi && urlGoi.u));
+  ok("gửi apikey, KHÔNG nhét key publishable vào Authorization",
+    urlGoi.opt.headers.apikey === "sb_publishable_abc" && !urlGoi.opt.headers.Authorization);
+  ok("map cap_nhat → capNhat", sb.capNhat === "2026-12-08T00:00:00Z");
+  ok("Supabase 404 (chưa tạo bảng) → null", (await PBT.docConfigSupabase({ url: "https://sb.test", key: "k", fetchImpl: async () => rJson({}, 404) })) === null);
+  ok("Supabase lỗi mạng → null", (await PBT.docConfigSupabase({ url: "https://sb.test", key: "k", fetchImpl: async () => { throw new Error("mất mạng"); } })) === null);
+  ok("chưa cấp url/key → null", (await PBT.docConfigSupabase({ url: "", key: "" })) === null);
+  ok("bảng rỗng ([]) → null", (await PBT.docConfigSupabase({ url: "https://sb.test", key: "k", fetchImpl: async () => rJson([]) })) === null);
+
+  /* 7b. Thứ tự nguồn: Supabase → file GitHub → mặc định */
+  const fileCu = { donBay: 10, catLoUsd: 0, capNhat: "2026-12-01T00:00:00Z" };
+  const dinhTuyen = ({ sbOk, fileOk }) => async (u) => {
+    if (String(u).includes("/rest/v1/")) return sbOk ? rJson([rowThat]) : rJson({}, 404);
+    return fileOk ? rJson(fileCu) : rJson({}, 404);
+  };
+  const n1 = await PBT.docConfigNguon({ url: "https://sb.test", key: "k", fetchImpl: dinhTuyen({ sbOk: true, fileOk: true }) });
+  ok("nguồn 1: Supabase thắng file cũ", n1.nguon === "supabase" && n1.cfg.donBay === 25, JSON.stringify(n1).slice(0, 90));
+  const n2 = await PBT.docConfigNguon({ url: "https://sb.test", key: "k", fetchImpl: dinhTuyen({ sbOk: false, fileOk: true }) });
+  ok("nguồn 2: Supabase lỗi → rơi về file GitHub cũ", n2.nguon === "data/paperbot-config.json" && n2.cfg.donBay === 10, JSON.stringify(n2).slice(0, 90));
+  const n3 = await PBT.docConfigNguon({ url: "https://sb.test", key: "k", fetchImpl: dinhTuyen({ sbOk: false, fileOk: false }) });
+  ok("nguồn 3: cả hai lỗi → null (mặc định trạm)", n3.cfg === null && n3.nguon === null, JSON.stringify(n3));
+
+  /* 7c. Trạm áp cấu hình Supabase: nhãn nguồn + clamp giữ nguyên + 0 = tắt */
+  const t7 = dungTram({ docCfg: async () => ({ cfg: rowThat, nguon: PBT.NGUON_SUPABASE }) });
+  const c7 = await t7.tram.apDungConfig();
+  ok("cấu hình Supabase được áp cho bot", c7.donBay === 25 && c7.riskPct === 3 && c7.cooldownPhut === 15, JSON.stringify(c7).slice(0, 110));
+  ok("nhãn nguồn = supabase", c7._nguonCauHinh === "supabase", String(c7._nguonCauHinh));
+  ok("0 = TẮT còn nguyên (catLaiUsd/catLoUsd = 0)", c7.catLaiUsd === 0 && c7.catLoUsd === 0, `${c7.catLaiUsd}/${c7.catLoUsd}`);
+  const t7b = dungTram({ docCfg: async () => ({ cfg: { cooldownPhut: 0, catLaiUsd: 0, catLoUsd: 0 }, nguon: PBT.NGUON_SUPABASE }) });
+  const c7d = await t7b.tram.apDungConfig();
+  ok("cooldown 0 = nghỉ 0 phút còn nguyên", c7d.cooldownPhut === 0, String(c7d.cooldownPhut));
+  const c7b = PBT.hopNhatConfig(PBT.CONFIG_MAC_DINH, { donBay: 999, riskPct: 99, minRR: 0, maxViThe: 99, loNgayMaxPct: 99, cooldownPhut: 99999, catLaiUsd: 9999999, catLoUsd: -5, san: "x", mode: "abc" });
+  ok("clamp KHÔNG đổi: donBay ≤ 50, riskPct ≤ 5, minRR ≥ 1, maxViThe ≤ 10",
+    c7b.donBay === 50 && c7b.riskPct === 5 && c7b.minRR === 1 && c7b.maxViThe === 10, JSON.stringify(c7b).slice(0, 110));
+  ok("clamp KHÔNG đổi: loNgayMaxPct ≤ 20, cooldown ≤ 1440, catLaiUsd ≤ 100000, catLoUsd ≥ 0",
+    c7b.loNgayMaxPct === 20 && c7b.cooldownPhut === 1440 && c7b.catLaiUsd === 100000 && c7b.catLoUsd === 0,
+    `${c7b.loNgayMaxPct}/${c7b.cooldownPhut}/${c7b.catLaiUsd}/${c7b.catLoUsd}`);
+  ok("san/mode lạ bị bỏ (giữ BINANCE/isolated)", c7b.san === "BINANCE" && c7b.mode === "isolated", `${c7b.san}/${c7b.mode}`);
+
+  /* 7d. Web: ghi cấu hình lên Supabase (không PAT, 0 còn nguyên, upsert id=1) */
+  console.log("\n[7d] Web — nút Lưu ghi thẳng Supabase, không PAT");
+  const webSandbox = {
+    console, setTimeout, clearTimeout, setInterval, clearInterval,
+    Date, Math, JSON, Promise, Map, Set, RegExp, Object, Array,
+    Number, String, Boolean, Error, TypeError, SyntaxError,
+    URL, URLSearchParams, TextEncoder, TextDecoder, AbortController,
+    CustomEvent: class CustomEvent { constructor(t, o) { this.type = t; this.detail = o && o.detail; } },
+    document: { dispatchEvent() {}, addEventListener() {}, getElementById: () => null, querySelector: () => null, querySelectorAll: () => [] },
+    window: {}, navigator: { userAgent: "test" },
+    localStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {} },
+    fetch: async () => { throw new Error("test offline: không gọi mạng"); },
+  };
+  webSandbox.globalThis = webSandbox;
+  const wctx = vm.createContext(webSandbox);
+  // Nạp config.js với URL/anon key GIẢ (bản trong repo để placeholder rỗng).
+  const cfgSrc = fs.readFileSync(path.join(ROOT, "assets/js/config.js"), "utf8")
+    .replace(/const TRAM_SUPABASE = \{[\s\S]*?\};/, 'const TRAM_SUPABASE = { URL: "https://sb.test", ANON_KEY: "sb_publishable_gia" };');
+  vm.runInContext(cfgSrc, wctx, { filename: "config.js" });
+  vm.runInContext(fs.readFileSync(path.join(ROOT, "assets/js/utils.js"), "utf8"), wctx, { filename: "utils.js" });
+  vm.runInContext(fs.readFileSync(path.join(ROOT, "assets/js/bridge.js"), "utf8"), wctx, { filename: "bridge.js" });
+
+  const goi = [];
+  webSandbox.fetch = async (u, opt = {}) => {
+    goi.push({ u: String(u), opt });
+    if (String(u).includes("/rest/v1/paperbot_config?id=eq.1")) return { ok: true, status: 200, json: async () => [rowThat] };
+    if (String(u).includes("/rest/v1/paperbot_config?on_conflict=id")) return { ok: true, status: 201, json: async () => [{ id: 1 }] };
+    return { ok: false, status: 401, json: async () => ({}) };
+  };
+  vm.runInContext('SETTINGS.bridgePat = "PAT_GIA_KHONG_DUOC_DUNG";', wctx);
+
+  const ghiKq = await vm.runInContext(
+    "BRIDGE.ghiPaperbotConfigSupa({ enabled: true, san: 'binance', mode: 'isolated', donBay: 25, riskPct: 3, minRR: 2, maxViThe: 2, loNgayMaxPct: 3, cooldownPhut: 15, catLaiUsd: 0, catLoUsd: 0 })", wctx);
+  ok("web ghi cấu hình lên Supabase thành công", !!ghiKq && ghiKq.ok === true, JSON.stringify(ghiKq || {}).slice(0, 90));
+  const post = goi.find((g) => g.opt.method === "POST");
+  ok("đúng endpoint upsert ?on_conflict=id", !!post && post.u === "https://sb.test/rest/v1/paperbot_config?on_conflict=id", String(post && post.u));
+  ok("KHÔNG đụng GitHub API (không PAT)", !goi.some((g) => /api\.github\.com/.test(g.u)), goi.map((g) => g.u).join(" | ").slice(0, 140));
+  const than = post ? JSON.parse(post.opt.body) : [{}];
+  ok("body upsert là 1 dòng id=1", Array.isArray(than) && than.length === 1 && than[0].id === 1, JSON.stringify(than).slice(0, 90));
+  ok("body giữ 0 = tắt (catLaiUsd/catLoUsd/cooldown 0)",
+    than[0].catLaiUsd === 0 && than[0].catLoUsd === 0, JSON.stringify(than[0]));
+  ok("body đúng cấu hình user muốn (lev 25, risk 3, cooldown 15)",
+    than[0].donBay === 25 && than[0].riskPct === 3 && than[0].cooldownPhut === 15, JSON.stringify(than[0]));
+  ok("header Prefer = merge-duplicates (upsert, không nhân dòng)",
+    !!post && /merge-duplicates/.test(String(post.opt.headers.Prefer)), String(post && post.opt.headers.Prefer));
+
+  const docKq = await vm.runInContext("BRIDGE.docPaperbotConfigSupa()", wctx);
+  ok("web tải lại được cấu hình đang lưu trên trạm", !!docKq && docKq.ok === true && docKq.cfg.donBay === 25, JSON.stringify(docKq || {}).slice(0, 90));
+
+  webSandbox.fetch = async (u, opt = {}) => { goi.push({ u: String(u), opt }); return { ok: false, status: 401, json: async () => ({}) }; };
+  const ghiLoi = await vm.runInContext("BRIDGE.ghiPaperbotConfigSupa({ donBay: 5 })", wctx);
+  ok("ghi lỗi → {ok:false, loi} dạng ❌ <lý do>", ghiLoi && ghiLoi.ok === false && /HTTP 401/.test(ghiLoi.loi), JSON.stringify(ghiLoi || {}).slice(0, 90));
+  ok("thông báo lỗi KHÔNG lộ key", !/sb_publishable_gia/.test(String(ghiLoi && ghiLoi.loi)), String(ghiLoi && ghiLoi.loi));
+
+  const wctx2 = vm.createContext({ ...webSandbox, TRAM_SUPABASE: { URL: "", ANON_KEY: "" } });
+  vm.runInContext(fs.readFileSync(path.join(ROOT, "assets/js/config.js"), "utf8").replace(/const TRAM_SUPABASE = \{[\s\S]*?\};/, "const TRAM_SUPABASE = { URL: '', ANON_KEY: '' };"), wctx2);
+  vm.runInContext(fs.readFileSync(path.join(ROOT, "assets/js/utils.js"), "utf8"), wctx2);
+  vm.runInContext(fs.readFileSync(path.join(ROOT, "assets/js/bridge.js"), "utf8"), wctx2);
+  const chuaCfg = await vm.runInContext("BRIDGE.ghiPaperbotConfigSupa({ donBay: 5 })", wctx2);
+  ok("chưa điền TRAM_SUPABASE → ❌ rõ ràng, không ghi bừa", chuaCfg && chuaCfg.ok === false && /TRAM_SUPABASE/.test(chuaCfg.loi), JSON.stringify(chuaCfg || {}).slice(0, 100));
+  ok("hàm PAT cũ vẫn còn (deprecated, không xóa)", vm.runInContext("typeof BRIDGE.dayPaperbotConfig", wctx2) === "function");
 
   console.log(`\n=== KẾT QUẢ: ${pass} pass, ${fail} fail ===`);
   process.exit(fail ? 1 : 0);

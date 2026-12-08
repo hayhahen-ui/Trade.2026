@@ -113,8 +113,19 @@ function pbtLuc(ts) {
 
 async function pbtTai(root) {
   PBT_STATE.tai = true;
+  const canNapSupa = !PBT_STATE.cfg
+    && typeof BRIDGE !== "undefined"
+    && typeof BRIDGE.chuaCoSupabase === "function"
+    && !BRIDGE.chuaCoSupabase()
+    && typeof BRIDGE.docPaperbotConfigSupa === "function";
   try {
-    const r = await fetch(`${PBT_URL}?t=${Date.now()}`, { cache: "no-store" });
+    const [r, supaKq] = await Promise.all([
+      fetch(`${PBT_URL}?t=${Date.now()}`, { cache: "no-store" }),
+      canNapSupa ? BRIDGE.docPaperbotConfigSupa().catch(() => null) : Promise.resolve(null),
+    ]);
+    if (supaKq && supaKq.ok && supaKq.cfg && (!PBT_STATE.cfg || !PBT_STATE.cfg._daSua)) {
+      PBT_STATE.cfg = pbtCfgTuDong(supaKq.cfg, true);
+    }
     if (r.status === 404) { PBT_STATE.json = null; PBT_STATE.loi = "trạm chưa ghi trạng thái (file chưa có trên nhánh data)"; }
     else if (!r.ok) throw new Error("HTTP " + r.status);
     else { PBT_STATE.json = await r.json(); PBT_STATE.loi = null; }
@@ -125,6 +136,20 @@ async function pbtTai(root) {
     PBT_STATE.tai = false;
     pbtVe(root);
   }
+}
+
+/* "Tải lại từ trạm": cấu hình thật nằm ở Supabase (bảng paperbot_config, id=1).
+ * Supabase trống/lỗi → fallback config trong data/paper-bot.json như trước. */
+async function pbtTaiCauHinh(root) {
+  PBT_STATE.cfg = null;
+  const kq = await BRIDGE.docPaperbotConfigSupa();
+  if (kq.ok && kq.cfg) {
+    PBT_STATE.cfg = pbtCfgTuDong(kq.cfg, true);
+    PBT_STATE.thongBao = "🔄 đã tải cấu hình đang lưu trên trạm (Supabase)";
+  } else {
+    PBT_STATE.thongBao = `⚠ không đọc được cấu hình trên trạm (${kq.loi}) — dùng cấu hình trong paper-bot.json`;
+  }
+  await pbtTai(root);
 }
 
 /* Vẽ lại phần bảng vị thế + giá live (gọi mỗi 10s và sau mỗi lần tải) */
@@ -172,6 +197,21 @@ function pbtO(id, nhan, cfg, key, min, max, step, donVi = "") {
       }), donVi));
 }
 
+/* Dựng object form từ một nguồn cấu hình (Supabase / config trong paper-bot.json).
+ * 0 là giá trị HỢP LỆ (= tắt) ở cooldownPhut / catLaiUsd / catLoUsd → ép kiểu số an toàn, giữ 0. */
+function pbtCfgTuDong(cfgNguon, tuSupa = false) {
+  const c = cfgNguon || {};
+  const soDuong = (v, mac) => (v != null && v !== "" && Number.isFinite(+v) && +v > 0 ? +v : mac);
+  const soKhongAm = (v, mac) => (v != null && v !== "" && Number.isFinite(+v) && +v >= 0 ? +v : mac);
+  return {
+    _daSua: false, _tuSupa: tuSupa,
+    enabled: c.enabled !== false, san: c.san || "BINANCE", mode: c.mode || "isolated",
+    donBay: soDuong(c.donBay, 3), riskPct: soDuong(c.riskPct, 1), minRR: soDuong(c.minRR, 2),
+    maxViThe: soDuong(c.maxViThe, 2), loNgayMaxPct: soDuong(c.loNgayMaxPct, 3),
+    cooldownPhut: soKhongAm(c.cooldownPhut, 120), catLaiUsd: soKhongAm(c.catLaiUsd, 5), catLoUsd: soKhongAm(c.catLoUsd, 2),
+  };
+}
+
 function pbtVe(root) {
   const hop = document.getElementById("pbt-body");
   if (!hop) return;
@@ -179,14 +219,10 @@ function pbtVe(root) {
   const j = PBT_STATE.json;
   const tk = (j && j.thongKe) || {};
   const cfgNguon = (j && j.config) || {};
-  if (!PBT_STATE.cfg || (!PBT_STATE.cfg._daSua && j && j.config)) {
-    PBT_STATE.cfg = {
-      _daSua: false,
-      enabled: cfgNguon.enabled !== false, san: cfgNguon.san || "BINANCE", mode: cfgNguon.mode || "isolated",
-      donBay: cfgNguon.donBay || 3, riskPct: cfgNguon.riskPct || 1, minRR: cfgNguon.minRR || 2,
-      maxViThe: cfgNguon.maxViThe || 2, loNgayMaxPct: cfgNguon.loNgayMaxPct || 3,
-      cooldownPhut: cfgNguon.cooldownPhut ?? 120, catLaiUsd: cfgNguon.catLaiUsd ?? 5, catLoUsd: cfgNguon.catLoUsd ?? 2,
-    };
+  // Form lấy từ Supabase (nút "Tải lại từ trạm") thì KHÔNG bị config của
+  // paper-bot.json đè lên — đó mới là cấu hình đang lưu trên trạm.
+  if (!PBT_STATE.cfg || (!PBT_STATE.cfg._daSua && !PBT_STATE.cfg._tuSupa && j && j.config)) {
+    PBT_STATE.cfg = pbtCfgTuDong(cfgNguon);
   }
   const cfg = PBT_STATE.cfg;
 
@@ -206,7 +242,7 @@ function pbtVe(root) {
   hop.appendChild(el("div", { id: "pbt-positions" }));
 
   const luoi = el("div", { class: "bot-grid" });
-  const cfgCard = el("div", { class: "card" }, el("div", { class: "card-title" }, "⚙️ Cấu hình bot trạm (áp ở vòng 15' kế tiếp)"));
+  const cfgCard = el("div", { class: "card" }, el("div", { class: "card-title" }, "⚙️ Cấu hình bot trạm (áp ở vòng 15' kế tiếp · thoát lệnh trong 1 phút)"));
   const chkOn = el("label", { class: "chk-line" },
     el("input", { type: "checkbox", ...(cfg.enabled ? { checked: "" } : {}), onchange: (e) => { cfg._daSua = true; cfg.enabled = e.target.checked; } }),
     " Bật bot trạm (tắt = không mở lệnh mới, vị thế cũ vẫn được canh SL/TP)");
@@ -231,13 +267,17 @@ function pbtVe(root) {
       class: "btn primary", disabled: PBT_STATE.dangLuu ? "" : undefined,
       onclick: async () => {
         PBT_STATE.dangLuu = true; PBT_STATE.thongBao = "đang ghi cấu hình…"; pbtVe(root);
-        const kq = await BRIDGE.dayPaperbotConfig(cfg);
+        // 08/12/2026: ghi thẳng Supabase (bảng paperbot_config, dòng id=1) — không PAT.
+        const kq = await BRIDGE.ghiPaperbotConfigSupa(cfg);
         PBT_STATE.dangLuu = false;
-        PBT_STATE.thongBao = kq.ok ? `✅ đã ghi cấu hình lúc ${pbtLuc(kq.luc)} — trạm áp ở vòng 15' kế tiếp` : `❌ ${kq.loi}`;
+        if (kq.ok) { cfg._daSua = false; cfg._tuSupa = true; }
+        PBT_STATE.thongBao = kq.ok
+          ? "✅ đã ghi cấu hình — trạm áp ở vòng 15' kế tiếp, thoát lệnh áp trong 1 phút"
+          : `❌ ${kq.loi}`;
         pbtVe(root);
       },
     }, "💾 Lưu cấu hình lên trạm"),
-    el("button", { class: "btn", onclick: () => { PBT_STATE.cfg = null; pbtTai(root); } }, "🔄 Tải lại từ trạm")));
+    el("button", { class: "btn", onclick: () => pbtTaiCauHinh(root) }, "🔄 Tải lại từ trạm")));
   luoi.appendChild(cfgCard);
 
   const lsCard = el("div", { class: "card" }, el("div", { class: "card-title" }, "📚 Lệnh trạm đã đóng (30 gần nhất)"));
@@ -271,7 +311,7 @@ function pbtCard(root) {
     el("div", { class: "note-box" },
       "Bot này chạy trên trạm, KHÔNG cần tab mở: tín hiệu vừa sinh ra là trạm đặt lệnh paper ngay ",
       "(hook in-process, trước cả 2 đường relay Telegram). Mọi lệnh là ", el("b", {}, "lệnh ẢO"), ". ",
-      "Trạng thái dưới đây đọc từ data/paper-bot.json (nhánh data) — trạm đẩy lên mỗi giờ, nên số liệu có thể trễ tới 60 phút."),
+      "Trạng thái dưới đây đọc từ data/paper-bot.json (nhánh data) — trạm đẩy mỗi giờ, và đẩy ngay khi watcher 1 phút đóng lệnh, nên số liệu tươi trong 1–2 phút."),
     el("div", { id: "pbt-body" }, el("div", { class: "muted" }, "Đang tải trạng thái trạm…")));
   return card;
 }

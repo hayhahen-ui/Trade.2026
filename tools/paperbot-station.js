@@ -197,6 +197,63 @@ async function docConfig(url = CONFIG_URL, { fetchImpl, timeoutMs = 6000 } = {})
   }
 }
 
+/* ===== 08/12/2026 — cấu hình bot qua SUPABASE (bỏ PAT khỏi đường cấu hình) =====
+ * Bảng `paperbot_config` (1 dòng id=1) trên project Supabase của trạm. Web ghi
+ * bằng anon key; trạm đọc bằng anon key (chỉ SELECT). Đọc lỗi/trống → null →
+ * rơi xuống file GitHub `data/paperbot-config.json` cũ → rồi mặc định trạm.
+ * Anon key là key công khai theo thiết kế Supabase; trạm kẹp biên mọi giá trị ở
+ * `hopNhatConfig` nên ghi bậy cũng không phá được hệ thống. */
+const SUPABASE_CFG_TABLE = "paperbot_config";
+const NGUON_SUPABASE = "supabase";
+const NGUON_FILE = "data/paperbot-config.json";
+
+/* Env đọc MUỘN (lúc gọi) để cron/test gán process.env trước khi chạy vẫn ăn. */
+function docEnvSupabase() {
+  const url = String(process.env.SUPABASE_URL || "").trim().replace(/\/+$/, "");
+  const key = String(process.env.SUPABASE_ANON_KEY || process.env.SUPABASE_SERVICE_KEY || "").trim();
+  return { url, key };
+}
+
+/* Key dạng JWT cũ (eyJ...) cần Authorization; key mới (sb_publishable_...)
+ * không phải JWT nên CHỈ gửi `apikey` — nhét vào Authorization là gãy. */
+function laJwt(k) { return /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(String(k || "")); }
+
+async function docConfigSupabase({ fetchImpl, timeoutMs = 6000, url, key } = {}) {
+  const env = docEnvSupabase();
+  const u = url != null ? String(url).replace(/\/+$/, "") : env.url;
+  const k = key != null ? key : env.key;
+  if (!u || !k) return null; // chưa cấp env → coi như chưa có cấu hình
+  const f = fetchImpl || fetch;
+  const headers = { apikey: k, accept: "application/json", "cache-control": "no-cache" };
+  if (laJwt(k)) headers.Authorization = "Bearer " + k;
+  const ctl = new AbortController();
+  const t = setTimeout(() => ctl.abort(), timeoutMs);
+  try {
+    // PostgREST coi mọi query param lạ (như &t=...) là bộ lọc cột → trả HTTP 400 PGRST100.
+    // Chống cache bằng fetch option cache: "no-store" + header cache-control, KHÔNG gắn &t= vào URL.
+    const r = await f(`${u}/rest/v1/${SUPABASE_CFG_TABLE}?id=eq.1&select=*`, { signal: ctl.signal, headers, cache: "no-store" });
+    if (!r.ok) return null; // 404/chưa tạo bảng/RLS chặn → dùng nguồn kế tiếp
+    const j = await r.json();
+    const row = Array.isArray(j) ? j[0] : j;
+    if (!row || typeof row !== "object") return null;
+    return { ...row, capNhat: row.cap_nhat || null };
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(t);
+  }
+}
+
+/* Chuỗi nguồn: Supabase → file GitHub → null (mặc định trạm). Trả kèm nhãn
+ * nguồn để `bot.config._nguonCauHinh` nói đúng cấu hình đang chạy lấy từ đâu. */
+async function docConfigNguon(opts = {}) {
+  const sb = await docConfigSupabase(opts);
+  if (sb) return { cfg: sb, nguon: NGUON_SUPABASE };
+  const file = await docConfig(opts.urlFile || CONFIG_URL, { fetchImpl: opts.fetchImpl, timeoutMs: opts.timeoutMs });
+  if (file) return { cfg: file, nguon: NGUON_FILE };
+  return { cfg: null, nguon: null };
+}
+
 /* Nạp bot.js vào sandbox collector + gắn PriceHub giả (dữ liệu thật, giá live REST). */
 function khoiTao({ sandbox, run, load, lsMem, fetchGia, docCfg, log } = {}) {
   const daCoState = !!(lsMem && lsMem[BOT_KEY]);
@@ -219,8 +276,15 @@ function khoiTao({ sandbox, run, load, lsMem, fetchGia, docCfg, log } = {}) {
   const napConfig = docCfg || docConfig;
 
   async function apDungConfig() {
-    let file = null;
-    try { file = await napConfig(); } catch { file = null; }
+    let file = null, nguon = null;
+    try {
+      const doc = await napConfig();
+      // docCfg có thể trả thẳng object config (cách cũ) hoặc { cfg, nguon }.
+      if (doc && typeof doc === "object") {
+        if (doc.cfg && typeof doc.cfg === "object") { file = doc.cfg; nguon = doc.nguon || null; }
+        else { file = doc; nguon = NGUON_FILE; }
+      }
+    } catch { file = null; nguon = null; }
     // Lần chạy đầu (!daCoState): bot.config mang mặc định trình duyệt của bot.js
     // (enabled=false, maxViThe=3, cooldown=60, catLaiUsd=0/0) → CONFIG_MAC_DINH phải
     // đè lên bot.config để áp đúng mặc định trạm (enabled=true, maxViThe=2, cooldown=120, cắt $ 5/2).
@@ -228,10 +292,11 @@ function khoiTao({ sandbox, run, load, lsMem, fetchGia, docCfg, log } = {}) {
       ? { ...CONFIG_MAC_DINH, ...bot.config }
       : { ...bot.config, ...CONFIG_MAC_DINH };
     bot.config = hopNhatConfig(base, file);
-    if (file) {
-      bot.config._nguonCauHinh = "data/paperbot-config.json";
-      bot.config._capNhatCauHinh = file.capNhat || null;
-    }
+    // Luôn ghi lại nhãn nguồn (kể cả null) — nếu không, vòng sau spread bot.config
+    // cũ sẽ giữ nhãn cũ trong khi cấu hình đã rơi về mặc định.
+    bot.config._nguonCauHinh = file ? (nguon || NGUON_FILE) : null;
+    bot.config._capNhatCauHinh = file ? (file.capNhat || null) : null;
+
     bot._save();
     return bot.config;
   }
@@ -302,6 +367,7 @@ function khoiTao({ sandbox, run, load, lsMem, fetchGia, docCfg, log } = {}) {
 
 module.exports = {
   BOT_KEY, CONFIG_URL, CONFIG_MAC_DINH, GIOI_HAN, PAYLOAD_PATH,
+  SUPABASE_CFG_TABLE, NGUON_SUPABASE, NGUON_FILE,
   soTrong, hopNhatConfig, giaTuTicker, gonState, vePhieu, dungPayload,
-  layGiaBinance, docConfig, khoiTao,
+  layGiaBinance, docConfig, docConfigSupabase, docConfigNguon, khoiTao,
 };

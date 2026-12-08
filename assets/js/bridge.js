@@ -124,12 +124,91 @@ const BRIDGE = {
     } catch (e) { this._loiCuoi = String((e && e.message) || e).slice(0, 120); }
   },
 
-  /* ===== 08/12/2026 — cấu hình bot paper TRẠM =========================
-   * Tab Bot sửa cấu hình → ghi data/paperbot-config.json lên nhánh data.
-   * Trạm (tools/paperbot-station.js) đọc file này ở mỗi vòng 15 phút, kẹp biên
-   * rồi áp cho bot. Dùng CHUNG PAT Contents API của cầu nối — không thêm bí mật
-   * mới. Chỉ lệnh ẢO nên không có đường nào chạm tiền thật. */
-  CONFIG_PATH: "data/paperbot-config.json",
+  /* ===== 08/12/2026 — cấu hình bot paper TRẠM qua SUPABASE (bỏ PAT) =====
+   * Tab Bot sửa cấu hình → upsert dòng id=1 của bảng `paperbot_config` trên
+   * project Supabase của trạm (cùng project đã có bảng signals). Trạm đọc bảng
+   * này ở mỗi vòng 15' + watcher 1' đọc lại khi chấm thoát lệnh.
+   * Bảng chỉ chứa cấu hình bot paper: không tiền thật, không bí mật. Anon key là
+   * key CÔNG KHAI theo thiết kế Supabase (RLS chỉ mở đúng bảng này), và trạm kẹp
+   * biên mọi giá trị ở hopNhatConfig(). KHÔNG dùng GitHub PAT cho đường này nữa. */
+  CONFIG_PATH: "data/paperbot-config.json", // file CŨ trên nhánh data — trạm chỉ đọc khi Supabase trống/lỗi
+  CONFIG_TABLE: "paperbot_config",
+
+  _supa() {
+    const t = typeof TRAM_SUPABASE !== "undefined" ? TRAM_SUPABASE : null;
+    const url = t ? String(t.URL || "").trim().replace(/\/+$/, "") : "";
+    const key = t ? String(t.ANON_KEY || "").trim() : "";
+    return url && key ? { url, key } : null;
+  },
+  chuaCoSupabase() { return !this._supa(); },
+  _hdr() {
+    const s = this._supa();
+    const h = { apikey: s.key, "Content-Type": "application/json" };
+    // Key JWT cũ (eyJ…) cần Authorization; key mới sb_publishable_… không phải JWT.
+    if (/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(s.key)) h.Authorization = "Bearer " + s.key;
+    return h;
+  },
+  /* Chuẩn hoá trước khi ghi: 0 là giá trị HỢP LỆ (= tắt) nên dùng số ≥ 0, không "|| mặc định". */
+  gonPaperbotCfg(cfg) {
+    const c = cfg || {};
+    const so = (v, mac, min) => {
+      const n = Number(v);
+      return Number.isFinite(n) && n >= min ? n : mac;
+    };
+    return {
+      enabled: !!c.enabled,
+      san: String(c.san || "BINANCE").toUpperCase(),
+      mode: c.mode === "cross" ? "cross" : "isolated",
+      donBay: so(c.donBay, 3, 1),
+      riskPct: so(c.riskPct, 1, 0.1),
+      minRR: so(c.minRR, 2, 1),
+      maxViThe: Math.round(so(c.maxViThe, 2, 1)),
+      loNgayMaxPct: so(c.loNgayMaxPct, 3, 1),
+      cooldownPhut: Math.round(so(c.cooldownPhut, 120, 0)),
+      catLaiUsd: so(c.catLaiUsd, 5, 0),
+      catLoUsd: so(c.catLoUsd, 2, 0),
+    };
+  },
+  async ghiPaperbotConfigSupa(cfg) {
+    const s = this._supa();
+    if (!s) return { ok: false, loi: "chưa cấu hình Supabase cho web (TRAM_SUPABASE ở assets/js/config.js)" };
+    try {
+      const r = await fetch(`${s.url}/rest/v1/${this.CONFIG_TABLE}?on_conflict=id`, {
+        method: "POST",
+        cache: "no-store",
+        headers: { ...this._hdr(), Prefer: "resolution=merge-duplicates,return=representation" },
+        body: JSON.stringify([{ id: 1, ...this.gonPaperbotCfg(cfg) }]),
+      });
+      if (!r.ok) throw new Error("ghi Supabase: HTTP " + r.status);
+      this._loiCuoi = null;
+      return { ok: true, luc: new Date().toISOString() };
+    } catch (e) {
+      const loi = String((e && e.message) || e).slice(0, 140);
+      this._loiCuoi = loi;
+      return { ok: false, loi };
+    }
+  },
+  async docPaperbotConfigSupa() {
+    const s = this._supa();
+    if (!s) return { ok: false, loi: "chưa cấu hình Supabase cho web" };
+    try {
+      const r = await fetch(`${s.url}/rest/v1/${this.CONFIG_TABLE}?id=eq.1&select=*`, { headers: this._hdr(), cache: "no-store" });
+      if (!r.ok) throw new Error("đọc Supabase: HTTP " + r.status);
+      const j = await r.json();
+      const row = Array.isArray(j) ? j[0] : j;
+      if (!row || typeof row !== "object") return { ok: false, loi: "trạm chưa có dòng cấu hình id=1" };
+      return { ok: true, cfg: row };
+    } catch (e) {
+      const loi = String((e && e.message) || e).slice(0, 140);
+      this._loiCuoi = loi;
+      return { ok: false, loi };
+    }
+  },
+
+  /* @deprecated 08/12/2026 — đường GitHub PAT đã được thay bằng Supabase ở trên.
+   * GIỮ LẠI (UI không còn gọi) làm lối dự phòng vận hành: trạm vẫn đọc
+   * data/paperbot-config.json SAU khi thử Supabase, nên nếu Supabase sập hẳn vẫn
+   * còn cách ghi file này bằng tay. Không dùng cho đường cấu hình chính. */
   async dayPaperbotConfig(cfg) {
     let pat = "";
     try { pat = (SETTINGS.bridgePat || "").trim(); } catch (e) {}
