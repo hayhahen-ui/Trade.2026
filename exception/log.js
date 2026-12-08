@@ -17,14 +17,14 @@ function appendJsonl(filePath, obj) {
 }
 
 /* Tolerant read: skips a torn last line. */
-function readJsonl(filePath) {
+function readJsonl(filePath, onInvalid) {
   if (!fs.existsSync(filePath)) return [];
   const txt = fs.readFileSync(filePath, "utf8");
   const out = [];
   for (const line of txt.split("\n")) {
     const s = line.trim();
     if (!s) continue;
-    try { out.push(JSON.parse(s)); } catch { /* torn tail line */ }
+    try { out.push(JSON.parse(s)); } catch { if (onInvalid) onInvalid(); }
   }
   return out;
 }

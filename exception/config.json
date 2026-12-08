@@ -52,6 +52,7 @@
     }
   },
   "paths": {
+    "dotNews": "exception/logs/dot-news.jsonl",
     "calendar": "data/economic_calendar_data.json",
     "headsUpLog": "exception/logs/heads-up.jsonl",
     "stateFile": "exception/logs/watcher-state.json",

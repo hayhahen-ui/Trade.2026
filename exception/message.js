@@ -43,10 +43,19 @@ function formatHeadsUp(alert) {
     const delta = Math.round((e._ts - alert.tsMs) / 60000);
     const when = delta === 0 ? "đđng nhank" : `${delta > 0 ? "+" : "−"}${Math.abs(delta)} ph`;
     lines.push(`Tin: [★★★] ${e.Event}${e.Actual ? " " + e.Actual : ""}${e.Forecast ? " (fc " + e.Forecast + ")" : ""} — ${when}`);
-    if (alert.newsEvents.length > 1) lines.push(`(+${alert.newsEvents.length - 1} tin HIGH caá trong ±60 ph)`);
   } else {
     lines.push(`Tin: không có tin liachk ±60 ph — trigger chu^a cleaà (không gán nguyên neân)`);
   }
+  if (Array.isArray(alert.dotNews) && alert.dotNews.length) {
+    const [event] = alert.dotNews;
+    const summary = event.tomTat.replace(/[\r\n]+/g, " ");
+    const host = new URL(event.nguon).hostname.replace(/^www\./, "");
+    const minutes = Math.round((event.tsMs - alert.tsMs) / 60000);
+    const extra = alert.dotNews.length - 1;
+    const suffix = extra ? ` (+${extra} tin nóng khác trong ±60 ph)` : "";
+    lines.push(`Tin nóng: [${"★".repeat(event.mucDo)}] ${summary} — ${host} (${minutes}ph)${suffix}`);
+  }
+  if (alert.newsEvents && alert.newsEvents.length > 1) lines.push(`(+${alert.newsEvents.length - 1} tin HIGH các trong ±60 ph)`);
   return lines.join("\n");
 }
 

@@ -159,7 +159,7 @@ function testMessage() {
   ok(text.includes("21:30 VN 25/11 | nến 15m | GIẢM −1,43%"), "line2: VN clock + nến 15m + GIẢM −1,43%");
   ok(text.includes("• BTC −1,37% vol ×5,5 — 57.385"), "coin line BTC −1,37% ×5,5 — 57.385");
   ok(text.includes("Sync 3/3 coin | vol spike 3/3"), "sync line 3/3 + spike 3/3");
-  ok(text.includes("Tin: [★★★] Core PCE Price Index MoM") && text.includes("(+4 tin HIGH caá trong ±60 ph)"), "news line names event + (+4 tin HIGH caá)");
+  ok(text.includes("Tin: [★★★] Core PCE Price Index MoM") && text.includes("(+4 tin HIGH các trong ±60 ph)"), "news line names event + (+4 tin HIGH các)");
   const noNews = msg.formatHeadsUp({ ...alert, newsEvents: [] });
   ok(noNews.includes("Tin: không có tin liachk ±60 ph — trigger chu^a cleaà (không gán nguyên neân)"), "locked no-news token (no cause attributed)");
   const fast = msg.formatHeadsUp({

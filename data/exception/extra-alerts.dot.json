@@ -1,0 +1,7 @@
+{"id":"DOT-20261125-001","tsMs":1795613400000,"loaiSuKien":"khac","coins":["BTC"],"mucDo":1,"tomTat":"Bản tin mô phỏng 001","nguon":"https://www.example.org/test/001","doTinCay":"cao","ingestedAtMs":1795617030000}
+{"id":"DOT-20261125-003","tsMs":1795615620000,"loaiSuKien":"khac","coins":["ALL"],"mucDo":3,"tomTat":"Bản tin mô phỏng 003","nguon":"https://www.example.org/test/003","doTinCay":"cao","ingestedAtMs":1795617030000}
+{"id":"DOT-20261125-004","tsMs":1795615620000,"loaiSuKien":"khac","coins":["SOL"],"mucDo":1,"tomTat":"Bản tin mô phỏng 004","nguon":"https://www.example.org/test/004","doTinCay":"cao","ingestedAtMs":1795617030000}
+{"id":"DOT-20261125-002","tsMs":1795615620000,"loaiSuKien":"khac","coins":["ETH"],"mucDo":3,"tomTat":"Bản tin mô phỏng 002","nguon":"https://www.example.org/test/002","doTinCay":"cao","ingestedAtMs":1795617030000}
+{"id":"DOT-20261125-005","tsMs":1795617000001,"loaiSuKien":"khac","coins":["ALL"],"mucDo":3,"tomTat":"Bản tin mô phỏng 005","nguon":"https://www.example.org/test/005","doTinCay":"cao","ingestedAtMs":1795617030000}
+{"id":"DOT-20261125-006","tsMs":1795613399999,"loaiSuKien":"khac","coins":["ALL"],"mucDo":3,"tomTat":"Bản tin mô phỏng 006","nguon":"https://www.example.org/test/006","doTinCay":"cao","ingestedAtMs":1795617030000}
+{"id":"DOT-20261125-007","tsMs":1795617000000,"loaiSuKien":"depeg","coins":["USDC"],"mucDo":3,"tomTat":"Bản tin mô phỏng 007","nguon":"https://www.example.org/test/007","doTinCay":"cao","ingestedAtMs":1795617030000}

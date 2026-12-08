@@ -21,6 +21,7 @@ const fs = require("fs");
 const path = require("path");
 const gate = require("./gate.js");
 const news = require("./news.js");
+const newsDot = require("./news-dot.js");
 const msg = require("./message.js");
 const notify = require("./notify.js");
 const { appendJsonl, readJson, atomicWriteJson } = require("./log.js");
@@ -106,7 +107,7 @@ function priceAt(series, coin, tsSec) {
 
 /* ---------------- pure core: one poll tick ----------------
  * state: persisted watcher state. series15/series1m: {BTC,ETH,SOL} closed candles.
- * ctx: {nowMs, cal} — cal nullable. Returns {alerts, forwards, state, skipped}.
+ * ctx: {nowMs, cal, dotNews} — cal nullable. Returns {alerts, forwards, state, skipped}.
  * Off-flag → state untouched (same JSON hash), no alerts. */
 function processTick(stateIn, series15, series1m, cfg, ctx) {
   if (!isEnabled(cfg)) return { alerts: [], forwards: [], state: stateIn, skipped: "disabled" };
@@ -184,6 +185,9 @@ function processTick(stateIn, series15, series1m, cfg, ctx) {
         newsEvents: cal ? news.findHigh(cal, tsMs, cfg.gate.newsWindowMin) : [],
         text: null,
       };
+      alert.dotNews = ctx && ctx.dotNews
+        ? newsDot.findRelevant(ctx.dotNews.events, tsMs, cfg.gate.newsWindowMin, alert.coins)
+        : [];
       for (const c of alert.coins) {
         for (const mark of cfg.watcher.forwardMarksMin) {
           state.pendingForward.push({ alertId: alert.id, coin: c.coin, mark, baseClose: c.close, dueTs: tsMs + mark * 60000 });
@@ -288,6 +292,30 @@ async function fetchCoinBoth(coin, cfg) {
   return { coin, c15, c1m };
 }
 
+function refreshDotNews(cfg, mem) {
+  if (!mem.dotNews) mem.dotNews = { events: [], skipped: 0 };
+  try {
+    // Older EX_CONFIG files may predate paths.dotNews.
+    const file = resolvePath(cfg.paths.dotNews || require("./config.json").paths.dotNews);
+    const { mtimeMs, size } = fs.statSync(file);
+    const cached = mem.dotNewsStat;
+    if (cached && cached.mtimeMs === mtimeMs && cached.size === size) return;
+    const result = newsDot.loadDotNews(file);
+    // Ingest can append or atomically replace the file during the read.
+    const after = fs.statSync(file);
+    if (after.mtimeMs !== mtimeMs || after.size !== size) throw new Error("file changed during read");
+    if (result.skipped > 0) console.warn(`[exception] dot-news: skipped ${result.skipped} invalid row(s)`);
+    mem.dotNews = result;
+    mem.dotNewsStat = { mtimeMs, size };
+  } catch (err) {
+    if (err.code !== "ENOENT" || mem.dotNewsStat || mem.dotNews.events.length) {
+      console.warn(`[exception] dot-news: ${err.message}`);
+    }
+    // Keep the last good events and retry even if metadata is restored.
+    mem.dotNewsStat = null;
+  }
+}
+
 async function tick(cfg, mem, state, log) {
   const series15 = {};
   const series1m = {};
@@ -306,7 +334,8 @@ async function tick(cfg, mem, state, log) {
     series15[coin] = mem.series15[coin] || [];
     series1m[coin] = mem.series1m[coin] || [];
   }
-  const r = processTick(state, series15, series1m, cfg, { nowMs: Date.now(), cal: mem.cal });
+  refreshDotNews(cfg, mem);
+  const r = processTick(state, series15, series1m, cfg, { nowMs: Date.now(), cal: mem.cal, dotNews: mem.dotNews });
   for (const a of r.alerts) {
     a.text = msg.formatHeadsUp(a);
     const channels = await notify.dispatch(a, cfg);
@@ -335,6 +364,7 @@ async function main(argv) {
   let cal = null;
   try { cal = news.loadCalendar(resolvePath(cfg.paths.calendar)); } catch { cal = { events: [], skippedTz: -1 }; }
   const mem = { cal, series15: {}, series1m: {} };
+  refreshDotNews(cfg, mem);
   let state = readJson(resolvePath(cfg.paths.stateFile), null) || freshState();
   ensureStateFields(state);
   try {
