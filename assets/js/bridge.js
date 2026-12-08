@@ -123,4 +123,52 @@ const BRIDGE = {
       this._loiCuoi = "trùng phiên bản GitHub sau 2 lần thử — sẽ đẩy lại ở tín hiệu sau";
     } catch (e) { this._loiCuoi = String((e && e.message) || e).slice(0, 120); }
   },
+
+  /* ===== 08/12/2026 — cấu hình bot paper TRẠM =========================
+   * Tab Bot sửa cấu hình → ghi data/paperbot-config.json lên nhánh data.
+   * Trạm (tools/paperbot-station.js) đọc file này ở mỗi vòng 15 phút, kẹp biên
+   * rồi áp cho bot. Dùng CHUNG PAT Contents API của cầu nối — không thêm bí mật
+   * mới. Chỉ lệnh ẢO nên không có đường nào chạm tiền thật. */
+  CONFIG_PATH: "data/paperbot-config.json",
+  async dayPaperbotConfig(cfg) {
+    let pat = "";
+    try { pat = (SETTINGS.bridgePat || "").trim(); } catch (e) {}
+    if (!pat) return { ok: false, loi: "chưa nhập GitHub PAT trong Cài đặt (phần cầu nối)" };
+    const url = `https://api.github.com/repos/${this.REPO}/contents/${this.CONFIG_PATH}`;
+    const headers = { "Accept": "application/vnd.github+json", "Authorization": "Bearer " + pat };
+    const gon = {
+      capNhat: new Date().toISOString(),
+      enabled: !!cfg.enabled,
+      san: String(cfg.san || "BINANCE").toUpperCase(),
+      mode: cfg.mode === "cross" ? "cross" : "isolated",
+      donBay: +cfg.donBay || 3,
+      riskPct: +cfg.riskPct || 1,
+      minRR: +cfg.minRR || 2,
+      maxViThe: +cfg.maxViThe || 2,
+      loNgayMaxPct: +cfg.loNgayMaxPct || 3,
+      cooldownPhut: Number.isFinite(+cfg.cooldownPhut) && +cfg.cooldownPhut >= 0 ? +cfg.cooldownPhut : 120,
+      catLaiUsd: Number.isFinite(+cfg.catLaiUsd) && +cfg.catLaiUsd >= 0 ? +cfg.catLaiUsd : 5,
+      catLoUsd: Number.isFinite(+cfg.catLoUsd) && +cfg.catLoUsd >= 0 ? +cfg.catLoUsd : 2,
+    };
+    try {
+      for (let lan = 0; lan < 2; lan++) {
+        const r1 = await fetch(`${url}?ref=${this.BRANCH}`, { headers });
+        let sha = null;
+        if (r1.ok) { const j1 = await r1.json(); sha = j1.sha || null; }
+        else if (r1.status !== 404) throw new Error("đọc GitHub: HTTP " + r1.status);
+        const body = { message: "bot trạm: cập nhật cấu hình bot paper", branch: this.BRANCH, content: this.maHoa(gon) };
+        if (sha) body.sha = sha;
+        const r2 = await fetch(url, { method: "PUT", headers: { ...headers, "Content-Type": "application/json" }, body: JSON.stringify(body) });
+        if (r2.status === 409 || r2.status === 422) continue; // race sha
+        if (!r2.ok) throw new Error("ghi GitHub: HTTP " + r2.status);
+        this._loiCuoi = null;
+        return { ok: true, luc: gon.capNhat };
+      }
+      return { ok: false, loi: "trùng phiên bản GitHub sau 2 lần thử — thử lại" };
+    } catch (e) {
+      const loi = String((e && e.message) || e).slice(0, 140);
+      this._loiCuoi = loi;
+      return { ok: false, loi };
+    }
+  },
 };

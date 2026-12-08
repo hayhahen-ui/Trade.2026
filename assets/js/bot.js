@@ -31,6 +31,12 @@ class PaperBot {
       doiSLveBE: true,                  // dời SL về entry khi +1R
       donBay: SETTINGS.risk.donBay,
       phiPct: 0.05,                   // FIX v2.0: phí taker mỗi chiều (%) — trừ vào PnL paper cho thực tế
+      // Bot TRẠM (08/12/2026): phiếu lệnh auto lấy sàn / chế độ ký quỹ / đòn bẩy
+      // từ config thay vì hằng số, và ngắt theo $ (0 = suy ra từ R: lãi 2R / lỗ 1R).
+      san: "BINANCE",
+      mode: "isolated",               // isolated | cross
+      catLaiUsd: 0,                   // P&L ≥ +$X → đóng ngay tại giá live
+      catLoUsd: 0,                    // P&L ≤ -$X → đóng ngay tại giá live
       // L-03 (Đợt 0): trần notional/vị thế (USDT) — mặc định = vốn × đòn bẩy,
       // KHÔNG còn 0 = không giới hạn (SL rất chặt từng biến thành đòn bẩy khổng lồ).
       notionalMax: SETTINGS.risk.vonBanDau * SETTINGS.risk.donBay,
@@ -40,6 +46,12 @@ class PaperBot {
       const vonCu = saved?.state?.balance || SETTINGS.risk.vonBanDau;
       this.config.notionalMax = vonCu * (this.config.donBay || SETTINGS.risk.donBay);
     }
+    // 08/12/2026: config lưu từ trước chưa có trường phiếu lệnh trạm
+    if (this.config.san == null) this.config.san = "BINANCE";
+    if (this.config.mode !== "cross" && this.config.mode !== "isolated") this.config.mode = "isolated";
+    if (!(this.config.donBay > 0)) this.config.donBay = SETTINGS.risk.donBay;
+    if (!(this.config.catLaiUsd >= 0)) this.config.catLaiUsd = 0;
+    if (!(this.config.catLoUsd >= 0)) this.config.catLoUsd = 0;
     this.state = saved?.state || {
       balance: SETTINGS.risk.vonBanDau,
       equity: SETTINGS.risk.vonBanDau,
@@ -225,7 +237,8 @@ class PaperBot {
     };
   }
 
-  moLenh(kq) {
+  /* nguon = "engine" (tab trình duyệt) | "tram" (hook in-process của collector) */
+  moLenh(kq, nguon = "engine") {
     const p = kq.plan;
     const gia = PRICE_HUB?.gia(kq.coin) ?? kq.gia;
     const entry = gia; // paper: khớp giá thị trường hiện tại
@@ -251,21 +264,60 @@ class PaperBot {
       qty = capNotional / entry;
       this.log(`⚠ ${kq.coin}: KL bị trần notional ${fmtUsd(capNotional)} → ${qty.toFixed(4)}`, "warn");
     }
+    /* Phiếu lệnh (08/12/2026) — 6 trường bắt buộc, đọc được trên tab Bot:
+     *   1 giá đặt (entry theo kế hoạch tín hiệu) · 2 giá thị trường live (giá khớp)
+     *   3 sàn + đòn bẩy + chế độ ký quỹ · 4 TP · 5 SL · 6 ngưỡng cắt $
+     * Auto dùng config (mode/donBay); phiếu tay vẫn truyền tham số riêng. */
+    const san = this.config.san || "BINANCE";
+    const mode = this.config.mode === "cross" ? "cross" : "isolated";
+    const lev = this.config.donBay > 0 ? this.config.donBay : SETTINGS.risk.donBay;
+    const giaDat = p.entry > 0 ? p.entry : entry;
     const pos = {
       id: this._idMoi("P"),
       coin: kq.coin, side: kq.side,
+      san, mode, lev, nguon,
+      giaDat, giaLive: entry,
+      catLaiUsd: +(this.config.catLaiUsd || 0), catLoUsd: +(this.config.catLoUsd || 0),
       entry, sl: p.sl, slGoc: p.sl, tp: p.tp1, tp2: p.tp2,
       qty, riskUsdt, moLuc: Date.now(), beDaDoi: false,
-      score: kq.score, lev: this.config.donBay, ctx: this._buildCtx(kq.coin, kq.side, this.config.donBay),
+      score: kq.score, ctx: this._buildCtx(kq.coin, kq.side, lev),
     };
     this.state.positions.push(pos);
     this.state.lastEntryAt[kq.coin] = Date.now();
     // P-02: đăng ký coin vào PriceHub để tick SL/TP về ngay cả khi ngoài watchlist
     if (typeof PRICE_HUB !== "undefined" && PRICE_HUB?.subscribe) PRICE_HUB.subscribe(kq.coin);
-    this.log(`✅ MỞ ${pos.side.toUpperCase()} ${pos.coin} @ ${fmtGia(entry)} · SL ${fmtGia(pos.sl)} · TP ${fmtGia(pos.tp)} · KL ${pos.qty.toFixed(4)} · rủi ro ${fmtUsd(riskUsdt)} (${this.config.riskPct}%) · điểm ${kq.score}`, "ok");
+    const nguong = this._nguongCatUsd(pos);
+    this.log(`${nguon === "tram" ? "🏛" : "✅"} MỞ ${pos.side.toUpperCase()} ${pos.coin} · đặt ${fmtGia(giaDat)} · khớp live ${fmtGia(entry)} · ${san} x${lev} ${mode} · TP ${fmtGia(pos.tp)} · SL ${fmtGia(pos.sl)} · cắt +${fmtUsd(nguong.lai)}/${fmtUsd(nguong.lo)} · KL ${qty.toFixed(4)} · rủi ro ${fmtUsd(riskUsdt)} (${this.config.riskPct}%) · điểm ${kq.score}${nguon === "tram" ? " · [trạm]" : ""}`, "ok");
     this._save();
     document.dispatchEvent(new CustomEvent("siro:botpos"));
   }
+
+  /* ===== BOT TRẠM (08/12/2026) =========================================
+   * Gọi từ hook in-process của tools/collector-247.js NGAY SAU khi collector
+   * tạo bản ghi journal và TRƯỚC khi ghi store/đẩy Supabase — nên lệnh paper
+   * tồn tại trước cả 2 đường relay Telegram (Actions sender + watcher mirror).
+   * Không đọc SIGNAL_CACHE của tab, không phụ thuộc trình duyệt.
+   * Trả { daMo, lyDo, gia } để hook ghi log; không ném lỗi ra collector. */
+  nhanTinHieuTram(kq, giaLive) {
+    if (!kq || !kq.coin) return { daMo: false, lyDo: "tín hiệu rỗng" };
+    if (this.config.enabled === false) return { daMo: false, lyDo: "bot trạm đang tắt (config.enabled=false)" };
+    const gia = +giaLive > 0 ? +giaLive : (+kq.gia > 0 ? +kq.gia : 0);
+    if (!(gia > 0)) return { daMo: false, lyDo: "không có giá live" };
+    // Đưa giá vào PriceHub (shim trên trạm) để moLenh khớp đúng giá thị trường
+    if (PRICE_HUB?.prices && PRICE_HUB.datGia) PRICE_HUB.datGia(kq.coin, gia);
+    SIGNAL_CACHE.set(kq.coin, kq);
+    this._capNhatNgay();
+    const lyDo = this.kiemTraKyLuat(kq);
+    if (lyDo.length) {
+      this.log(`⏸ [trạm] ${kq.coin} ${kq.verdict || "?"} (điểm ${kq.score}) bị chặn: ${lyDo[0]}`, "warn");
+      return { daMo: false, lyDo: lyDo[0], gia };
+    }
+    const truoc = this.state.positions.length;
+    this.moLenh(kq, "tram");
+    const daMo = this.state.positions.length > truoc;
+    return { daMo, lyDo: daMo ? "" : "moLenh từ chối (xem log: bracket/FOMO)", gia };
+  }
+
 
   /* Lệnh TAY từ phiếu đặt lệnh 2 bước (đã qua kiểm tra an toàn UI) */
   moLenhTay({ coin, side, san = "BINANCE", mode = "isolated", lev = 3, entry, sl, tp, riskPct, qty }) {
@@ -390,6 +442,9 @@ class PaperBot {
           this.log(`🛡 ${pos.coin}: đạt +1R → dời SL về hòa vốn ${fmtGia(pos.entry)} (giá ${nguon}). "Đặt xong thì quên đi."`, "ok");
         }
       }
+      // 08/12/2026 (bot trạm): ngắt theo $ — chạm ngưỡng là đóng NGAY tại giá live,
+      // trước cả SL/TP danh nghĩa (đây là ý người dùng: "ô nhập số $ cắt ngay").
+      if (this._kiemTraCatUsd(pos, g, nguon)) { thayDoi = true; return; }
       // SL/TP — L-12: thoát theo GIÁ TICK kích hoạt (g), không phải giá SL/TP
       // danh nghĩa: giá nhảy qua SL/TP thì lỗ/lãi tính theo giá khớp thật.
       const dinhSL = side === "long" ? g <= pos.sl : g >= pos.sl;
@@ -445,6 +500,41 @@ class PaperBot {
       this.dongLenh(pos, gia, "Đóng tay");
     }
     document.dispatchEvent(new CustomEvent("siro:botpos"));
+  }
+
+  /* ===== 08/12/2026 — NGẮT THEO $ (yêu cầu bot trạm) =====================
+   * P&L tạm tính ĐÃ TRỪ phí taker 2 chiều, đúng bằng con số sẽ ghi vào sổ khi
+   * đóng lệnh — để ngưỡng $ người dùng nhập khớp với PnL hiển thị. */
+  _pnlNet(pos, gia) {
+    if (!(gia > 0)) return 0;
+    const goc = (pos.side === "long" ? gia - pos.entry : pos.entry - gia) * pos.qty;
+    const phi = pos.qty * (pos.entry + gia) * (this.config.phiPct || 0) / 100;
+    return goc - phi;
+  }
+
+  /* Ngưỡng $ hiệu lực — đọc config HIỆN TẠI để người dùng sửa ô $ là áp ngay cho
+   * cả lệnh đang mở ở lần canh giá kế tiếp (phiếu lệnh vẫn lưu ảnh chụp lúc mở).
+   * 0 = TẮT: SL/TP đóng lệnh như trước, không đổi hành vi cũ. */
+  _nguongCatUsd() {
+    return {
+      lai: Math.max(0, +(this.config.catLaiUsd || 0)),
+      lo: Math.max(0, +(this.config.catLoUsd || 0)),
+    };
+  }
+
+  _kiemTraCatUsd(pos, gia, nguon) {
+    const { lai, lo } = this._nguongCatUsd(pos);
+    if (!lai && !lo) return false; // 0 = tắt: giữ nguyên hành vi SL/TP cũ
+    const pnl = this._pnlNet(pos, gia);
+    if (lai > 0 && pnl >= lai) {
+      this.dongLenh(pos, gia, `cắt $ lãi (${fmtUsd(pnl)} ≥ +${fmtUsd(lai)})`, nguon);
+      return true;
+    }
+    if (lo > 0 && pnl <= -lo) {
+      this.dongLenh(pos, gia, `cắt $ lỗ (${fmtUsd(pnl)} ≤ −${fmtUsd(lo)})`, nguon);
+      return true;
+    }
+    return false;
   }
 
   _pnlMo() {
