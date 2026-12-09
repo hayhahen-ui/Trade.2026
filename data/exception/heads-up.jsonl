@@ -362,3 +362,6 @@
 {"kind":"forward","alertId":"E-1796800080-1m-fast:UP","coin":"BTC","mark":15,"ts":1796800980000,"baseClose":48510.42,"px":48223.8,"retPct":-0.5908421324738011}
 {"kind":"forward","alertId":"E-1796800080-1m-fast:UP","coin":"ETH","mark":15,"ts":1796800980000,"baseClose":1442.97,"px":1434.03,"retPct":-0.6195555001143549}
 {"kind":"forward","alertId":"E-1796800080-1m-fast:UP","coin":"SOL","mark":15,"ts":1796800980000,"baseClose":60.71,"px":60.36,"retPct":-0.5765112831494057}
+{"kind":"forward","alertId":"E-1796800080-1m-fast:UP","coin":"BTC","mark":60,"ts":1796803680000,"baseClose":48510.42,"px":48267.71,"retPct":-0.5003254970787685}
+{"kind":"forward","alertId":"E-1796800080-1m-fast:UP","coin":"ETH","mark":60,"ts":1796803680000,"baseClose":1442.97,"px":1438.15,"retPct":-0.334033278585133}
+{"kind":"forward","alertId":"E-1796800080-1m-fast:UP","coin":"SOL","mark":60,"ts":1796803680000,"baseClose":60.71,"px":60.32,"retPct":-0.6423982869379063}
