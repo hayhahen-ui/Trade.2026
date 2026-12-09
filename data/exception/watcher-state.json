@@ -2,8 +2,8 @@
  "version": 1,
  "startedAt": 1795698969381,
  "lastBarTs": {
-  "15m": 1796810400,
-  "1m": 1796811660
+  "15m": 1796811300,
+  "1m": 1796812560
  },
  "lastFire": {
   "1m-fast:DOWN": 1796643960000,
@@ -36,13 +36,6 @@
   {
    "alertId": "E-1796811660-1m-fast:UP",
    "coin": "BTC",
-   "mark": 15,
-   "baseClose": 48991.08,
-   "dueTs": 1796812560000
-  },
-  {
-   "alertId": "E-1796811660-1m-fast:UP",
-   "coin": "BTC",
    "mark": 60,
    "baseClose": 48991.08,
    "dueTs": 1796815260000
@@ -57,13 +50,6 @@
   {
    "alertId": "E-1796811660-1m-fast:UP",
    "coin": "ETH",
-   "mark": 15,
-   "baseClose": 1456.56,
-   "dueTs": 1796812560000
-  },
-  {
-   "alertId": "E-1796811660-1m-fast:UP",
-   "coin": "ETH",
    "mark": 60,
    "baseClose": 1456.56,
    "dueTs": 1796815260000
@@ -74,13 +60,6 @@
    "mark": 240,
    "baseClose": 1456.56,
    "dueTs": 1796826060000
-  },
-  {
-   "alertId": "E-1796811660-1m-fast:UP",
-   "coin": "SOL",
-   "mark": 15,
-   "baseClose": 60.91,
-   "dueTs": 1796812560000
   },
   {
    "alertId": "E-1796811660-1m-fast:UP",
@@ -97,7 +76,7 @@
    "dueTs": 1796826060000
   }
  ],
- "lastPollAt": 1796811726635,
+ "lastPollAt": 1796812631996,
  "channels": {
   "telegram": {
    "lastSentAt": 0
@@ -111,8 +90,8 @@
  },
  "counters": {
   "alerts": 38,
-  "forwards": 330,
-  "polls": 3535,
+  "forwards": 333,
+  "polls": 3538,
   "fetchErrors": 0
  }
 }
