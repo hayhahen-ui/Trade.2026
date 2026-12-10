@@ -260,7 +260,10 @@ async function main() {
     ctxQuet = vm.runInContext("(function () { try { if (typeof DataHub !== \"undefined\" && DataHub.isRunning()) return { fw30: null, stats: DataHub.stats() }; } catch (e) {} return null; })()", ctx);
   } catch { ctxQuet = null; }
   const ketQua = await chaySongSong(COINS, async (coin) => {
-    try { return { coin, kq: await phanTichCoin(coin, ctxQuet) }; }
+    /* 10/12/2026 (P0): ghiJournal=false — đường trạm ghi journal MỘT lần, SAU khi
+     * hook bot đã chạy (trước đây engine ghi trước nên lần ghi của collector
+     * dedup trả null và hook bị bỏ qua → bot trạm 0 lệnh). */
+    try { return { coin, kq: await phanTichCoin(coin, ctxQuet, { ghiJournal: false }) }; }
     catch (e) { return { coin, loi: e }; }
   }, SONG_SONG_TOI_DA);
   luuKlineCache(KLINE_CACHE_PATH, klineCache); // H3: lưu cache nến cuối vòng (best-effort)
@@ -271,22 +274,37 @@ async function main() {
       continue;
     }
     tomTat.push(`${coin}:${kq.verdict || "?"}${kq.score}`);
-    const rec = JOURNAL.ghiNhan(kq);
-    if (rec) console.log(`  📝 mới: ${coin} ${rec.side} @${rec.giaVao} điểm ${rec.diem}`);
     /* 08/12/2026 — HOOK BOT TRẠM: đặt lệnh paper NGAY tại đây, đồng bộ, trước
      * luuStore() và trước khi station-run đẩy `signals` lên Supabase — tức trước
      * cả 2 đường relay Telegram (sender 5 phút + watcher poll journal 2 giây).
-     * Lỗi hook không được làm hỏng vòng quét. */
+     * Lỗi hook không được làm hỏng vòng quét.
+     * 10/12/2026 (P0): hook KHÔNG còn phụ thuộc JOURNAL.ghiNhan(). Trước đây hook
+     * nằm trong `if (rec && …)`, mà engine đã tự ghi journal ngay trong
+     * phanTichCoin nên lần ghi thứ hai dedup trả null → hook không bao giờ chạy
+     * (bot trạm 0 lệnh từ đầu). Nay engine KHÔNG ghi trên đường trạm
+     * (phanTichCoin(…, { ghiJournal: false })), hook chạy khi có tín hiệu THẬT
+     * (verdict LONG/SHORT) và journal được ghi SAU hook. */
     if (KHOA_STORE) KHOA_STORE.lamMoi(); // nhịp tim: vòng quét dài > 10' không bị coi là khóa stale
-    if (rec && botTram) {
-      try {
-        const rBot = await botTram.sauTinHieu(kq, rec);
-        if (rBot.daMo) console.log(`  🤖 [paper-trạm] MỞ ${kq.side.toUpperCase()} ${coin} @ live ${rBot.gia}`);
-        else if (rBot.lyDo) console.log(`  🤖 [paper-trạm] bỏ qua ${coin}: ${rBot.lyDo}`);
-      } catch (e) {
-        console.log(`  ⚠ [paper-trạm] hook lỗi (${coin}): ${String(e.message || e).slice(0, 120)}`);
+    const tinHieuThat = kq.verdict === "LONG" || kq.verdict === "SHORT";
+    if (tinHieuThat) {
+      if (!botTram) {
+        console.log(`  ⚠ [paper-trạm] hook không chạy ${coin}: bot trạm chưa khởi động được vòng này`);
+      } else {
+        try {
+          const rBot = await botTram.sauTinHieu(kq);
+          if (rBot.daMo) console.log(`  🤖 [paper-trạm] MỞ ${kq.side.toUpperCase()} ${coin} @ live ${rBot.gia}`);
+          else console.log(`  🤖 [paper-trạm] bỏ qua ${coin}: ${rBot.lyDo || "không rõ lý do"}`);
+        } catch (e) {
+          console.log(`  ⚠ [paper-trạm] hook lỗi (${coin}): ${String(e.message || e).slice(0, 120)}`);
+        }
       }
     }
+    /* 10/12/2026 (P0): ghi journal là bước RIÊNG, SAU hook. rec null (dedup 6h
+     * cùng coin+hướng, hoặc engine đã ghi ở đường web) chỉ là thông tin — không
+     * chặn hook phía trên. */
+    const rec = JOURNAL.ghiNhan(kq);
+    if (rec) console.log(`  📝 mới: ${coin} ${rec.side} @${rec.giaVao} điểm ${rec.diem}`);
+    else if (tinHieuThat) console.log(`  📝 [journal] bỏ qua ${coin} ${kq.verdict}: đã có bản ghi cùng coin+hướng trong 6h (hook đã chạy trước đó)`);
     // theo dõi setup tốt nhất trong ngày (có plan hợp lệ)
     const p = kq.plan;
     if (p && p.entry > 0 && p.sl > 0 && p.tp1 > 0 && (kq.score || 0) > (bestSetup.diem || -1)) {

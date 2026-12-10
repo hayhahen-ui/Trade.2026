@@ -222,10 +222,15 @@ async function main() {
   console.log("\n[4] Thứ tự hook < luuStore (trước cả 2 đường relay)");
   const src = fs.readFileSync(path.join(ROOT, "tools/collector-247.js"), "utf8");
   const iGhi = src.indexOf("JOURNAL.ghiNhan(kq)");
-  const iHook = src.indexOf("botTram.sauTinHieu(kq, rec)");
+  const iHook = src.indexOf("botTram.sauTinHieu(kq)");
   const iLuu = src.indexOf("luuStore();");
-  ok("collector: ghiNhan < hook", iGhi > 0 && iHook > iGhi, `${iGhi} / ${iHook}`);
+  /* 10/12/2026 (P0): đảo thứ tự theo yêu cầu sửa bug — engine KHÔNG ghi journal
+   * trên đường trạm, hook chạy TRƯỚC, bản ghi journal ghi SAU (và dedup không
+   * chặn hook). Trước đây test này khẳng định "ghiNhan < hook". */
+  ok("collector: hook < ghiNhan (ghi journal sau hook)", iHook > 0 && iGhi > iHook, `${iHook} / ${iGhi}`);
   ok("collector: hook < luuStore()", iHook > 0 && iLuu > iHook, `${iHook} / ${iLuu}`);
+  ok("collector: hook không còn nằm trong điều kiện rec", !/if \(rec && botTram\)/.test(src));
+  ok("collector: engine không tự ghi journal trên trạm", /phanTichCoin\(coin, ctxQuet, \{ ghiJournal: false \}\)/.test(src));
   ok("collector: hook được await (đồng bộ trong vòng quét)", /await botTram\.sauTinHieu/.test(src));
 
   /* Mô phỏng đúng chuỗi đó với FILE THẬT: watcher poll file store 5ms, ghi lại
@@ -246,8 +251,9 @@ async function main() {
     } catch { /* file đang ghi dở */ }
   }, 5);
   const kq5 = tinHieu({ coin: "BTC", entry: 96000, gia: 96000 });
-  const rec5 = J.ghiNhan(kq5);                      // 1. collector tạo bản ghi
-  const r5 = await t4.tram.sauTinHieu(kq5, rec5);   // 2. hook (đồng bộ) — trước
+  const r5 = await t4.tram.sauTinHieu(kq5);         // 1. hook (đồng bộ) — trước
+  const rec5 = J.ghiNhan(kq5);                      // 2. collector tạo bản ghi — sau hook
+  ok("hook chạy không cần rec, bản ghi journal vẫn tạo sau đó", r5.daMo === true && !!rec5, r5.lyDo);
   const payload5 = t4.tram.chot();                  // 3. gọn + chốt state vào lsMem
   fs.writeFileSync(storePath, JSON.stringify(t4.lsMem)); // 4. luuStore()
   await new Promise((r) => setTimeout(r, 60));

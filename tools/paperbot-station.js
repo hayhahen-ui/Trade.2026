@@ -6,9 +6,11 @@
  *   (1) Actions station-sender.yml đọc bảng Supabase `signals` mỗi 5 phút;
  *   (2) watcher trên máy mirror poll journal mỗi 2 giây.
  * Hook chạy sau khi ghi journal sẽ đua với cả 2. Điểm duy nhất CHẮC CHẮN đứng
- * trước cả 2 là hook in-process: collector tạo bản ghi journal → gọi hook này
- * (đồng bộ, await) → rồi mới luuStore()/đẩy Supabase. Vì vậy hook được gọi
- * ngay sau JOURNAL.ghiNhan() và TRƯỚC luuStore() trong tools/collector-247.js.
+ * trước cả 2 là hook in-process: collector gọi hook này (đồng bộ, await) rồi mới
+ * ghi journal + luuStore()/đẩy Supabase. Vì vậy hook được gọi TRƯỚC
+ * JOURNAL.ghiNhan() và TRƯỚC luuStore() trong tools/collector-247.js, và KHÔNG
+ * phụ thuộc bản ghi journal (10/12/2026: trước đây hook nằm sau ghiNhan và chỉ
+ * chạy khi ghiNhan trả bản ghi — engine đã ghi trước nên dedup nuốt, hook chết).
  *
  * KHÔNG viết lại luật: mọi cổng kỷ luật / bracket / BE / phí là của PaperBot
  * trong assets/js/bot.js — module này chỉ (a) nạp bot.js vào sandbox collector,

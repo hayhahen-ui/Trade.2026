@@ -293,9 +293,11 @@ class PaperBot {
   }
 
   /* ===== BOT TRẠM (08/12/2026) =========================================
-   * Gọi từ hook in-process của tools/collector-247.js NGAY SAU khi collector
-   * tạo bản ghi journal và TRƯỚC khi ghi store/đẩy Supabase — nên lệnh paper
-   * tồn tại trước cả 2 đường relay Telegram (Actions sender + watcher mirror).
+   * Gọi từ hook in-process của tools/collector-247.js TRƯỚC khi collector ghi
+   * journal và TRƯỚC khi ghi store/đẩy Supabase — nên lệnh paper tồn tại trước
+   * cả 2 đường relay Telegram (Actions sender + watcher mirror). Hook KHÔNG phụ
+   * thuộc bản ghi journal (10/12/2026: trước đây phụ thuộc → dedup nuốt bản ghi
+   * thứ hai nên hook không bao giờ chạy, bot trạm 0 lệnh).
    * Không đọc SIGNAL_CACHE của tab, không phụ thuộc trình duyệt.
    * Trả { daMo, lyDo, gia } để hook ghi log; không ném lỗi ra collector. */
   nhanTinHieuTram(kq, giaLive) {

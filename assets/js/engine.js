@@ -50,9 +50,10 @@ async function layNen(coin, interval, limit) {
   return nen;
 }
 
-async function phanTichCoin(coin, ctx) {
+async function phanTichCoin(coin, ctx, opts) {
   // 1) Tải nến 3 khung song song — H3: 4h/1h dùng cache, 15m luôn tươi.
   // H7: ctx (tính 1 lần/vòng quét) mang fw30 + stats; không có thì tự tính như cũ.
+  // 10/12/2026 (P0): opts.ghiJournal === false → không tự ghi journal (đường trạm).
   const [c4h, c1h, c15] = await Promise.all([
     layNen(coin, TIMEFRAMES.HTF.binance, TIMEFRAMES.HTF.limit),
     layNen(coin, TIMEFRAMES.MTF.binance, TIMEFRAMES.MTF.limit),
@@ -488,8 +489,12 @@ const choch1h = sweep1h ? timChoCh(c1hD, ct1h, sweep1h, TIMEFRAMES.MTF.swingL) :
       if (dg.p != null) ketQua.nnXacSuat = dg.p;
     }
   } catch (e) {}
-  /* v2.2.0: tự ghi nhận tín hiệu LONG/SHORT vào Nhật ký để chấm điểm & học Kaizen */
-  try { if (typeof JOURNAL !== "undefined" && JOURNAL.ghiNhan) JOURNAL.ghiNhan(ketQua); } catch (e) {}
+  /* v2.2.0: tự ghi nhận tín hiệu LONG/SHORT vào Nhật ký để chấm điểm & học Kaizen.
+   * 10/12/2026 (P0): opts.ghiJournal === false → KHÔNG ghi (collector tự ghi một
+   * lần sau hook bot trạm). Mặc định vẫn ghi như cũ cho web/trình duyệt. */
+  if (!opts || opts.ghiJournal !== false) {
+    try { if (typeof JOURNAL !== "undefined" && JOURNAL.ghiNhan) JOURNAL.ghiNhan(ketQua); } catch (e) {}
+  }
   document.dispatchEvent(new CustomEvent("siro:signal", { detail: ketQua }));
   return ketQua;
 }

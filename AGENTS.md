@@ -8,7 +8,7 @@ Actions quét 15' và ghi Supabase, Telegram 5' (`station-sender.yml`). `station
 
 - `app.js` `PRICE_HUB` — giá live (3 WS `exchanges.js` + `datahub-bridge.js` sau `app.js`).
 - `index.html` — `build-dist.js` đọc 30 script, giữ nguyên HTML. Cache `/assets/*` 1h: khi tăng `APP_VERSION`, sửa `config.js`, 30 script `?v=`, title/sidebar, `harness_v2.js`, `test-phase4.js`; 2 CSS có version riêng.
-- `collector-247.js` — VM 9 file + `bot.js` + `liq-feed.js`, thiếu `calendar.js`; top-30 USDT spot ∪ 7 dự phòng. `phanTichCoin` đã ghi journal: lần `ghiNhan` thứ hai trả `null` cho tín hiệu vừa ghi, bỏ hook `sauTinHieu` trước `luuStore()/writeSignals`. Actions chấm với feed chạy, 0 sự kiện, điểm flow 0.
+- `collector-247.js` — VM 9 file + `bot.js` + `liq-feed.js`, thiếu `calendar.js`; top-30 USDT spot ∪ 7 dự phòng. Trạm gọi `phanTichCoin(…, { ghiJournal: false })` nên engine KHÔNG ghi journal; collector gọi hook `sauTinHieu` khi verdict LONG/SHORT (không phụ thuộc bản ghi) rồi mới `ghiNhan` + `luuStore()/writeSignals`. Actions chấm với feed chạy, 0 sự kiện, điểm flow 0.
 - `paperbot-store-lock.js` — khóa `data/.paperbot-store.lock` (`wx`, stale >10') cho store cùng FS của collector/watcher. Collector nhả trước khi ghi payload; `bridge-browser.js` chưa khóa.
 - Web mặc định `WATCHLIST_CORE` 6, `WATCHLIST_PHU` 9 cho dropdown; WS theo `SETTINGS.watchlist`, DataHub lấy tối đa 8, `flow-collector.js` có danh sách riêng. Journal chấm 15' từ nến entry 1m; ghi thật dedup 6h coin+hướng kể cả bản ghi giấy, ghi giấy tối đa 1/ngày VN.
 - `supabase-writer.js` / `api/{proxy,ai-proxy}.js` — PostgREST trạm; proxy CORS/AI Vercel. `station-bridge.yml` → `bridge-supabase.js` → `signals`: tín hiệu từ browser có thể tới relay ngoài hook bot của collector.
