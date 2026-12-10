@@ -846,7 +846,7 @@ console.log("\n[15] trạm quan trắc 24/7 — collector + payload + thẻ web"
   ok(jsrc.indexOf("raw.githubusercontent.com/hayhahen-ui/Trade.2026/data/data/journal-247.json") >= 0,
     "thẻ trạm tải đúng nhánh data");
   // 15.4 version
-  ok(read("assets/js/config.js").indexOf('APP_VERSION = "2.17.6"') >= 0, "APP_VERSION = 2.17.6");
+  ok(read("assets/js/config.js").indexOf('APP_VERSION = "2.17.7"') >= 0, "APP_VERSION = 2.17.7");
 }
 };
 
@@ -897,7 +897,7 @@ console.log("\n[16] trạm dòng tiền 24/7 — flow-collector + merge khử tr
   const esrc = read("assets/js/engine.js");
   ok(esrc.indexOf("FlowDB.flowScore") >= 0 && esrc.indexOf('nguonDiem = "master"') >= 0,
     "engine ưu tiên điểm dòng tiền master data");
-  ok(read("assets/js/config.js").indexOf('APP_VERSION = "2.17.6"') >= 0, "APP_VERSION = 2.17.6");
+  ok(read("assets/js/config.js").indexOf('APP_VERSION = "2.17.7"') >= 0, "APP_VERSION = 2.17.7");
 }
 };
 
@@ -927,7 +927,7 @@ console.log("\n[17] dung lượng — meta bytes server + panel cảnh báo chi�
   ok(uisrc.indexOf("LS_GIOI_HAN") >= 0 && uisrc.indexOf(">= 80") >= 0, "cảnh báo khi ≥80% dung lượng");
   ok(read("assets/css/datahub.css").indexOf("dh-warn") >= 0, "CSS có class cảnh báo dh-warn");
   ok(read("assets/js/journal.js").indexOf("meta.bytes") >= 0, "thẻ trạm Sổ tín hiệu hiện dung lượng file");
-  ok(read("assets/js/config.js").indexOf('APP_VERSION = "2.17.6"') >= 0, "APP_VERSION = 2.17.6");
+  ok(read("assets/js/config.js").indexOf('APP_VERSION = "2.17.7"') >= 0, "APP_VERSION = 2.17.7");
 }
 };
 
@@ -970,7 +970,7 @@ console.log("\n[18] chính sách bộ nhớ: không tự xóa — đầy thì d�
   ok(ui.indexOf("tôi không tự xóa") >= 0, "panel ghi rõ không tự xóa");
   const js = read("assets/js/journal.js");
   ok(js.indexOf("JOURNAL.hetBoNho()") >= 0, "Sổ tín hiệu hiện cảnh báo dừng ghi");
-  ok(read("assets/js/config.js").indexOf('APP_VERSION = "2.17.6"') >= 0, "APP_VERSION = 2.17.6");
+  ok(read("assets/js/config.js").indexOf('APP_VERSION = "2.17.7"') >= 0, "APP_VERSION = 2.17.7");
 }
 };
 
@@ -1675,7 +1675,7 @@ console.log("\n[29] v2.9.0 — nạp kiến thức mới + trang Hướng dẫn"
   const app = read("assets/js/app.js");
   ok(/huongdan:\s+\{[^}]*renderHuongDan/.test(app), "SCREENS có mục huongdan");
   const idx = read("index.html");
-  ok(/Trade\.2026 v2\.17\.6/.test(idx), "index.html đã lên v2.17.6");
+  ok(/Trade\.2026 v2\.17\.7/.test(idx), "index.html đã lên v2.17.7");
 }
 
 const _p30 = async () => {
@@ -1736,7 +1736,7 @@ console.log("\n[30] v2.10.0 — toàn bộ coin Binance trên màn hình Biểu 
   ok(/Tìm coin…/.test(scr), "có ô tìm kiếm coin");
   ok(/⭐/.test(scr) && /coin-ngoai-note/.test(scr), "ghim watchlist ⭐ + ghi chú coin ngoài trạm");
   const idx = read("index.html");
-  ok(/Trade\.2026 v2\.17\.6/.test(idx), "index.html đã lên v2.17.6");
+  ok(/Trade\.2026 v2\.17\.7/.test(idx), "index.html đã lên v2.17.7");
 };
 
 const _p31 = async () => {
@@ -1776,7 +1776,7 @@ console.log("\n[31] v2.11.0 — RAG full coin + Tín hiệu chọn coin");
   ok(/napDropdownCoinBinance\(sel, RAG\.coinDangChon\)/.test(read("assets/js/rag.js")), "RAG dùng dropdown full coin");
   ok(/napDropdownCoinBinance\(selThem/.test(scr) && /Thêm coin/.test(scr), "Tín hiệu có nút ＋ Thêm coin");
   ok(/danhSachCoinTinHieu\(\)/.test(read("assets/js/app.js")), "quetTatCa quét cả coin user thêm");
-  ok(/Trade\.2026 v2\.17\.6/.test(read("index.html")), "index.html đã lên v2.17.6");
+  ok(/Trade\.2026 v2\.17\.7/.test(read("index.html")), "index.html đã lên v2.17.7");
 }
 };
 
@@ -1834,7 +1834,7 @@ console.log("\n[32] v2.17.0 — futures: cửa sổ đánh giá tín hiệu 15m 
     "short hết hạn: giá đóng 101 > entry 100 → R = -0.5");
 
   // version
-  ok(/Trade\.2026 v2\.17\.6/.test(read("index.html")), "index.html đã lên v2.17.6");
+  ok(/Trade\.2026 v2\.17\.7/.test(read("index.html")), "index.html đã lên v2.17.7");
 }
 };
 
@@ -2017,8 +2017,8 @@ console.log("\n[33] v2.17.0 — NN v2: missing-mask, snapshot contract, nhãn ne
   ok(!bh2.some(b => /NN thử nghiệm/.test(b.tieuDe)), "chưa có dự đoán NN → không có mục NN");
 
   // 13. version
-  ok(/Trade\.2026 v2\.17\.6/.test(read("index.html")), "index.html đã lên v2.17.6");
-  ok(/neural\.js\?v=2\.17\.6/.test(read("index.html")), "index.html nạp neural.js v2.17.6");
+  ok(/Trade\.2026 v2\.17\.7/.test(read("index.html")), "index.html đã lên v2.17.7");
+  ok(/neural\.js\?v=2\.17\.7/.test(read("index.html")), "index.html nạp neural.js v2.17.7");
 }
 };
 
@@ -2109,7 +2109,7 @@ console.log("\n[34] v2.17.0 — A06: từ chối artifact hỏng/legacy, báo đ
   // 11. wiring: config + UI + engine
   const cfg = read("assets/js/config.js");
   ok(/nnCheDo/.test(cfg), "config.js có SETTINGS.nnCheDo");
-  ok(/2\.17\.6/.test(cfg), "config.js APP_VERSION 2.17.6");
+  ok(/2\.17\.7/.test(cfg), "config.js APP_VERSION 2.17.7");
   const s2 = read("assets/js/screens2.js");
   ok(/Mạng nơ-ron/.test(s2) && /moTaTrangThai/.test(s2), "modal Cài đặt có công tắc NN + trạng thái");
   const eng = read("assets/js/engine.js");
@@ -2117,8 +2117,8 @@ console.log("\n[34] v2.17.0 — A06: từ chối artifact hỏng/legacy, báo đ
   ok(!/NN\.duDoanChoEngine\(/.test(eng) && !/buChoCache\(/.test(read("assets/js/app.js")), "không còn đường ghi/backfill cũ (A19)");
 
   // 12. version
-  ok(/Trade\.2026 v2\.17\.6/.test(read("index.html")), "index.html đã lên v2.17.6");
-  ok(/neural\.js\?v=2\.17\.6/.test(read("index.html")), "index.html nạp neural.js v2.17.6");
+  ok(/Trade\.2026 v2\.17\.7/.test(read("index.html")), "index.html đã lên v2.17.7");
+  ok(/neural\.js\?v=2\.17\.7/.test(read("index.html")), "index.html nạp neural.js v2.17.7");
 }
 };
 
@@ -2180,8 +2180,8 @@ console.log("\n[35] v2.17.0 — biên 15m + auto chấm điểm journal trình d
   ok(/SCREEN_HIENTAI === "sotinhieu"[^]*renderSoTinHieu/.test(app), "xong thì vẽ lại màn hình Sổ tín hiệu nếu đang mở");
 
   // version
-  ok(/Trade\.2026 v2\.17\.6/.test(read("index.html")), "index.html đã lên v2.17.6");
-  ok(/app\.js\?v=2\.17\.6/.test(read("index.html")), "index.html nạp app.js v2.17.6");
+  ok(/Trade\.2026 v2\.17\.7/.test(read("index.html")), "index.html đã lên v2.17.7");
+  ok(/app\.js\?v=2\.17\.7/.test(read("index.html")), "index.html nạp app.js v2.17.7");
 
   // phạm vi trạm AUTO (quyết định user 01/10/2026): tự chọn coin theo volume, không fix cứng
   const col = read("tools/collector-247.js");
@@ -2354,11 +2354,11 @@ console.log("\n[36] v2.15.0 — cầu nối trình duyệt → trạm → WhatsA
 // --- E. wiring: index.html + app.js + screens2.js + config.js + bridge-browser.js ---
 {
   const idx = fs.readFileSync("index.html", "utf8");
-  ok(/Trade\.2026 v2\.17\.6/.test(idx), "index.html đã lên v2.17.6");
-  ok(/assets\/dist\/bridge\.js\?v=2\.17\.6/.test(idx), "index.html nạp dist/bridge.js?v=2.17.6");
-  ok(/assets\/dist\/config\.js\?v=2\.17\.6/.test(idx), "cache-bust dist/config.js");
-  ok(/assets\/dist\/screens2\.js\?v=2\.17\.6/.test(idx), "cache-bust dist/screens2.js");
-  ok(/assets\/dist\/app\.js\?v=2\.17\.6/.test(idx), "cache-bust dist/app.js");
+  ok(/Trade\.2026 v2\.17\.7/.test(idx), "index.html đã lên v2.17.7");
+  ok(/assets\/dist\/bridge\.js\?v=2\.17\.7/.test(idx), "index.html nạp dist/bridge.js?v=2.17.7");
+  ok(/assets\/dist\/config\.js\?v=2\.17\.7/.test(idx), "cache-bust dist/config.js");
+  ok(/assets\/dist\/screens2\.js\?v=2\.17\.7/.test(idx), "cache-bust dist/screens2.js");
+  ok(/assets\/dist\/app\.js\?v=2\.17\.7/.test(idx), "cache-bust dist/app.js");
   const app = fs.readFileSync("assets/js/app.js", "utf8");
   ok(/BRIDGE\.khoiDong\(\)/.test(app), "app.js boot gọi BRIDGE.khoiDong()");
   const s2 = fs.readFileSync("assets/js/screens2.js", "utf8");
@@ -2512,10 +2512,10 @@ console.log("\n[37] v2.17.0 — A07/A09/A10/A11/A21/A22 + trainer temporal");
 
   // --- A22: version đồng bộ ---
   const cfg = read("assets/js/config.js");
-  ok(/const APP_VERSION = "2\.17\.6"/.test(cfg), "config.js APP_VERSION = 2.17.6");
-  ok(/Trade\.2026 v2\.17\.6/.test(idx), "index.html title/header v2.17.6");
+  ok(/const APP_VERSION = "2\.17\.7"/.test(cfg), "config.js APP_VERSION = 2.17.7");
+  ok(/Trade\.2026 v2\.17\.7/.test(idx), "index.html title/header v2.17.7");
   for (const f of ["config.js", "smc.js", "exchanges.js", "journal.js", "engine.js", "screens.js", "autorun-panel.js", "ta.js", "neural.js", "app.js"])
-    ok(new RegExp(f.replace(".", "\\.") + "\\?v=2\\.17\\.6").test(idx), `cache-bust ${f} = 2.17.6`);
+    ok(new RegExp(f.replace(".", "\\.") + "\\?v=2\\.17\\.7").test(idx), `cache-bust ${f} = 2.17.7`);
 
   // --- A04: chiaTheoThoiGian — sắp xếp theo asOf, cắt 60/20/20, purge 15m ---
   const srcTrain = read("tools/train-nn.js");
@@ -2566,9 +2566,9 @@ const _p38 = async () => {
   console.log("[38] pass");
 };
 
-/* ---------- [39] v2.17.6 — Panel Skill Auto Run + fix 404 workflow ---------- */
+/* ---------- [39] v2.17.7 — Panel Skill Auto Run + fix 404 workflow ---------- */
 const _p39 = async () => {
-  console.log("\n[39] v2.17.6 — Panel Skill Auto Run");
+  console.log("\n[39] v2.17.7 — Panel Skill Auto Run");
   const srcAR = read("assets/js/autorun-panel.js");
   const c = makeCtx({ Map, Date, AbortController, fetch: async () => { throw new Error("no fetch in test"); } });
   c.evalIn(`const AR_GH_ACTIONS_URL = "https://github.com/hayhahen-ui/Trade.2026/actions/workflows/station-skill-5m.yml"; const AR_GH_FOLDER_URL = "https://github.com/hayhahen-ui/Trade.2026/tree/main/.github/workflows";`);
@@ -2597,7 +2597,7 @@ const _p39 = async () => {
   ok(out[4].verdict === "REJECT" && /trùng/.test(out[4].lyDo), "panel: ETH 81 trùng 60 phút/coin → REJECT");
   ok(fmtTuoi(500) === "vừa xong", "panel: arFmtTuoi <1.5s → 'vừa xong'");
   ok(fmtTuoi(null) === "chưa có", "panel: arFmtTuoi null → 'chưa có'");
-  // v2.17.6: 404 = chưa có file workflow (trạng thái chờ), không phải lỗi
+  // v2.17.7: 404 = chưa có file workflow (trạng thái chờ), không phải lỗi
   const ttWf = c.get("__arTrangThaiWorkflow");
   const r404 = ttWf({ _loi: "HTTP 404", status: 404 });
   ok(/chưa có file station-skill-5m\.yml/.test(r404.giaTri) && r404.cls === "neutral", "panel: GH 404 → 'chưa có file', badge neutral");
@@ -2614,10 +2614,10 @@ const _p39 = async () => {
   const srcScreens = read("assets/js/screens.js");
   ok(/ganPanelAutoRun\(root\)/.test(srcScreens), "screens.js: renderTongQuan gọi ganPanelAutoRun(root)");
   const srcIndex = read("index.html");
-  ok(/assets\/dist\/autorun-panel\.js\?v=2\.17\.6/.test(srcIndex), "index.html: nạp dist/autorun-panel.js?v=2.17.6");
-  ok(/assets\/dist\/screens\.js\?v=2\.17\.6/.test(srcIndex), "index.html: dist/screens.js bump ?v=2.17.6 (cache-busting)");
+  ok(/assets\/dist\/autorun-panel\.js\?v=2\.17\.7/.test(srcIndex), "index.html: nạp dist/autorun-panel.js?v=2.17.7");
+  ok(/assets\/dist\/screens\.js\?v=2\.17\.7/.test(srcIndex), "index.html: dist/screens.js bump ?v=2.17.7 (cache-busting)");
   const srcConfig = read("assets/js/config.js");
-  ok(/APP_VERSION = "2\.17\.6"/.test(srcConfig), "config.js: APP_VERSION 2.17.6");
+  ok(/APP_VERSION = "2\.17\.7"/.test(srcConfig), "config.js: APP_VERSION 2.17.7");
   console.log("[39] pass");
 };
 
@@ -2626,8 +2626,8 @@ console.log("\n[40] Phase 4 — H8: assets/dist đồng bộ với assets/js (bu
   const crypto = require("crypto");
   const sha = (f) => crypto.createHash("sha256").update(fs.readFileSync(path.join(ROOT, f))).digest("hex");
   const idx = read("index.html");
-  const distFiles = [...idx.matchAll(/<script defer src="assets\/dist\/([^"]+?)\.js\?v=2\.17\.6"><\/script>/g)].map((m) => m[1] + ".js");
-  ok(distFiles.length === 30, "index.html nạp đủ 30 file dist với defer + ?v=2.17.6", "n=" + distFiles.length);
+  const distFiles = [...idx.matchAll(/<script defer src="assets\/dist\/([^"]+?)\.js\?v=2\.17\.7"><\/script>/g)].map((m) => m[1] + ".js");
+  ok(distFiles.length === 30, "index.html nạp đủ 30 file dist với defer + ?v=2.17.7", "n=" + distFiles.length);
   const stale = [];
   for (const name of distFiles) {
     let h = "";
