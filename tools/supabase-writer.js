@@ -237,7 +237,7 @@ function mapSignal(r) {
     ob: jsonOrNull(r.ob),
     nen: jsonOrNull(r.nen),
     nguon: r.nguon === "browser" ? "browser" : "tram",
-    flow_coverage: jsonOrNull(r.flowCoverage),
+    flow_coverage: r.flowCoverage ?? null,
   };
 }
 

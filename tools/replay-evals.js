@@ -119,9 +119,16 @@ function flowScore(byCoin, coin, tsVao) {
  * thẳng flow sensor input từ số đó. Tín hiệu cũ không có trường → giữ nguyên
  * đường file-based (flowCtx của loadFlow) như trước, chỉ đổi NHÃN thống kê.
  * Công thức y hệt flowScore; chỉ khác nguồn số (coverage.at thay vì file hiện tại). */
-function docCoverageHopLe(cov) {
+function docCoverageHopLe(cov, tsVao = cov?.at) {
   if (!cov || typeof cov !== 'object' || Array.isArray(cov)) return false;
-  return Number.isFinite(+cov.at) && +cov.at > 0;
+  if (!Number.isFinite(cov.at) || cov.at <= 0 || cov.at !== tsVao || cov.windowMin !== 30) return false;
+  if (![cov.coinTracked, cov.feedDead, cov.stale].every(v => typeof v === 'boolean')) return false;
+  if (![cov.nWhales, cov.nLiqs].every(v => Number.isSafeInteger(v) && v >= 0)) return false;
+  if (![cov.whaleBuyUsd, cov.whaleSellUsd, cov.liqLongUsd, cov.liqShortUsd].every(v => Number.isFinite(v) && v >= 0)) return false;
+  if (cov.feedDead && (cov.coinTracked || cov.stale)) return false;
+  if ((cov.nWhales || cov.nLiqs) && (!cov.coinTracked || cov.stale)) return false;
+  return (cov.nWhales > 0 || cov.whaleBuyUsd + cov.whaleSellUsd === 0) &&
+    (cov.nLiqs > 0 || cov.liqLongUsd + cov.liqShortUsd === 0);
 }
 
 function coverageToFlowScore(cov) {
@@ -367,7 +374,7 @@ async function runReplay(opts = {}) {
     flowScoreFn: flowScore,
   };
   const derivsCtx = opts.derivsCtx || { bySignalId: new Map() };
-  const flowCtxFor = (sig) => (docCoverageHopLe(sig.flowCoverage)
+  const flowCtxFor = (sig) => (docCoverageHopLe(sig.flowCoverage, sig.tsVao)
     ? flowCtxFromCoverage(sig.flowCoverage, sig.coin)
     : flowCtx);
   const extractSensors = (sig) => ({
@@ -402,7 +409,7 @@ async function runReplay(opts = {}) {
        * Tín hiệu cũ không có trường → giữ đường file-based, nhưng nhãn nullReason của
        * flow là legacy_imputed: trạng thái kho lúc sinh KHÔNG được quan sát, chỉ suy lại
        * từ file hiện tại. Quyết định/điểm/verdict không đổi. */
-      if (docCoverageHopLe(s.flowCoverage)) {
+      if (docCoverageHopLe(s.flowCoverage, s.tsVao)) {
         d.flowCoverageSource = 'stored';
       } else {
         d.flowCoverageSource = 'legacy_imputed';
