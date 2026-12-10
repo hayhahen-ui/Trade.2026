@@ -6,8 +6,11 @@
  * GIẢI PHÁP (không sửa file gốc collector-247.js / flow-collector.js):
  *   1. Nạp state từ Supabase vào file store local (journal 300 bản ghi mới nhất,
  *      best-setup của ngày, con trỏ last của flow-collector).
- *   2. Chạy script gốc y như trên server (node tools/collector-247.js,
- *      node tools/flow-collector.js) — chúng đọc/ghi file local bình thường.
+ *   2. Chạy script gốc y như trên server (node tools/flow-collector.js TRƯỚC,
+ *      rồi node tools/collector-247.js) — chúng đọc/ghi file local bình thường.
+ *      Flow chạy trước để collector chấm với kho dòng tiền đã có dữ liệu của
+ *      vòng này (trước 10/12/2026 kho còn rỗng lúc chấm → điểm flow 0); flow
+ *      lỗi chỉ cảnh báo một dòng, không fail cả vòng 15 phút.
  *   3. Đọc lại file store + payload sau khi chạy, đẩy lên Supabase
  *      (signals / whale_events / liquidations / station_heartbeat),
  *      đồng thời dựng lại file data/flow-247.json đủ 800 sự kiện mới nhất
@@ -168,10 +171,20 @@ async function main() {
   }
   fs.writeFileSync(FLOW_STORE, JSON.stringify({ last, whales: [], liqs: [] }));
 
-  /* ---------- 3. Chạy collector gốc ---------- */
+  /* ---------- 3. Chạy flow-collector gốc (TRƯỚC collector: kho có dòng tiền) ---------- */
+  /* 10/12/2026 — collector chấm với kho flow đọc tươi từ đĩa (collector-247.js
+   * gọi napLiqFeed). Trước đây collector chạy trước nên luôn thấy kho rỗng
+   * (điểm flow 0). Flow lỗi/đầy kho chỉ cảnh báo: không fail vòng 15 phút. */
+  try {
+    runNode("tools/flow-collector.js");
+  } catch (e) {
+    console.log(`[station-run] ⚠ bỏ qua flow-collector (${String(e.message || e).slice(0, 160)}) — chấm tín hiệu với kho đang có`);
+  }
+
+  /* ---------- 4. Chạy collector gốc ---------- */
   runNode("tools/collector-247.js");
 
-  /* ---------- 4. Đẩy journal lên Supabase ---------- */
+  /* ---------- 5. Đẩy journal lên Supabase ---------- */
   const storeAfter = readJsonFile(JOURNAL_STORE, {});
   let ds = [];
   try {
@@ -209,7 +222,7 @@ async function main() {
     console.log("[station-run] ⚠ không thấy file data/journal-247.json sau khi chạy collector");
   }
 
-  /* ---------- 4b. Ghi trạng thái bot paper trạm (08/12/2026) ---------- */
+  /* ---------- 5b. Ghi trạng thái bot paper trạm (08/12/2026) ---------- */
   /* Collector đã chốt state (gọn lịch sử) và ghi vào cùng file store. Đẩy lên
    * heartbeat tram "paper-bot" để vòng 15 phút sau khôi phục đúng vị thế/equity. */
   let botAfter = null;
@@ -232,9 +245,6 @@ async function main() {
   } else {
     console.log("[station-run] ⚠ không thấy trạng thái bot paper sau khi chạy collector");
   }
-
-  /* ---------- 5. Chạy flow-collector gốc ---------- */
-  runNode("tools/flow-collector.js");
 
   /* ---------- 6. Đẩy dòng tiền lên Supabase ---------- */
   // P1-3: đọc kho qua flow-store (JSON cũ + JSONL append-only); hỏng → fallback rỗng như trước.
