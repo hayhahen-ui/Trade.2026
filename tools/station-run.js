@@ -178,7 +178,12 @@ async function main() {
   try {
     runNode("tools/flow-collector.js");
   } catch (e) {
-    console.log(`[station-run] ⚠ bỏ qua flow-collector (${String(e.message || e).slice(0, 160)}) — chấm tín hiệu với kho đang có`);
+    /* Chỉ lấy mã thoát, không lồng nguyên văn lỗi của runNode: thông báo gốc
+     * có chữ "dừng, không ghi Supabase" (đúng với đường collector lỗi) nhưng
+     * ở đây wrapper vẫn chạy tiếp nên lồng vào sẽ đọc nhầm là cả vòng dừng. */
+    const m = String(e.message || e).match(/thoát code (\d+)/);
+    const lyDo = m ? `thoát code ${m[1]}` : String(e.message || e).slice(0, 120);
+    console.log(`[station-run] ⚠ bỏ qua flow-collector (${lyDo}) — vẫn chấm tín hiệu với kho đang có, không fail vòng 15 phút`);
   }
 
   /* ---------- 4. Chạy collector gốc ---------- */
