@@ -60,7 +60,9 @@ function parseJsonOrNull(s) {
 
 /* Dòng signals (snake_case) -> bản ghi journal (camelCase) để nạp lại localStorage.
  * Các trường không có cột trong signals (featureSnapshot, nnDanhGia, checklist,
- * giaVaoKeHoach, daDanhGiaDen, nn...) bị bỏ — xem ghi chú trong supabase-writer.js. */
+ * giaVaoKeHoach, daDanhGiaDen, nn...) bị bỏ — xem ghi chú trong supabase-writer.js.
+ * 10/12/2026 (P1): flow_coverage (jsonb) -> flowCoverage; thiếu cột/không có giá
+ * trị → null, tín hiệu cũ giữ nguyên đường eval file-based. */
 function rowToRecord(row) {
   const tsVao = Date.parse(row.ts_vao || "");
   if (!Number.isFinite(tsVao)) return null;
@@ -91,6 +93,7 @@ function rowToRecord(row) {
     giaVaoKeHoach: null,
     ngay: row.loai === "giay" ? ngayVN(tsVao) : null,
     nguon: row.nguon || "tram",
+    flowCoverage: parseJsonOrNull(row.flow_coverage),
   };
 }
 
@@ -301,7 +304,12 @@ async function main() {
   console.log(`[station-run] xong trong ${((Date.now() - batDau) / 1000).toFixed(0)}s`);
 }
 
-main().catch((e) => {
-  console.error("[station-run] FAIL:", e.message);
-  process.exit(1);
-});
+/* 10/12/2026 (P1): rowToRecord xuất ra để test-p1-flow-coverage.js kiểm tra
+ * round-trip flow_coverage -> flowCoverage. Chạy như script vẫn vào main(). */
+if (require.main === module) {
+  main().catch((e) => {
+    console.error("[station-run] FAIL:", e.message);
+    process.exit(1);
+  });
+}
+module.exports = { rowToRecord };

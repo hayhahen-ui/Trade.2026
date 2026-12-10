@@ -114,6 +114,48 @@ function flowScore(byCoin, coin, tsVao) {
   };
 }
 
+/* ===== 10/12/2026 (P1) — CHẤM FLOW TỪ COVERAGE ĐÃ GHI, KHÔNG SUY LẠI =====
+ * Tín hiệu từ trạm mang `flowCoverage` (collector ghi lúc tín hiệu sinh): dựng
+ * thẳng flow sensor input từ số đó. Tín hiệu cũ không có trường → giữ nguyên
+ * đường file-based (flowCtx của loadFlow) như trước, chỉ đổi NHÃN thống kê.
+ * Công thức y hệt flowScore; chỉ khác nguồn số (coverage.at thay vì file hiện tại). */
+function docCoverageHopLe(cov) {
+  if (!cov || typeof cov !== 'object' || Array.isArray(cov)) return false;
+  return Number.isFinite(+cov.at) && +cov.at > 0;
+}
+
+function coverageToFlowScore(cov) {
+  const nW = Math.max(0, Math.round(+cov.nWhales || 0));
+  const nL = Math.max(0, Math.round(+cov.nLiqs || 0));
+  if (!nW && !nL) return { score: 0, hasData: false, coinTracked: !!cov.coinTracked, nWhales: 0, nLiqs: 0 };
+  const buy = +cov.whaleBuyUsd || 0;
+  const sell = +cov.whaleSellUsd || 0;
+  const flow = buy + sell ? ((buy - sell) / (buy + sell)) * 70 : 0;
+  const lg = +cov.liqLongUsd || 0;
+  const ls = +cov.liqShortUsd || 0;
+  const liq = lg + ls ? ((lg - ls) / (lg + ls)) * 30 : 0;
+  return {
+    score: Math.max(-100, Math.min(100, Math.round(flow + liq))),
+    hasData: true, coinTracked: true, nWhales: nW, nLiqs: nL,
+    whaleBuy: Math.round(buy), whaleSell: Math.round(sell), liqLong: Math.round(lg), liqShort: Math.round(ls),
+  };
+}
+
+/* flowCtx cùng shape với flowCtx file-based để evaluateFlowSensor không phải đổi:
+ * byCoin chỉ cần `has(coin)` đúng (coinTracked), flowScoreFn trả số đã ghi.
+ * staleAtMs = at - 45' - 1ms → điều kiện tsVao - staleAtMs > 45' đúng như lúc ghi. */
+function flowCtxFromCoverage(cov, coin) {
+  const byCoin = new Map();
+  if (cov.coinTracked) byCoin.set(String(coin || '').toUpperCase(), { w: [], l: [] });
+  return {
+    byCoin,
+    feedDead: !!cov.feedDead,
+    staleAtMs: cov.stale ? +cov.at - 45 * 60e3 - 1 : null,
+    flowScoreFn: () => coverageToFlowScore(cov),
+    source: 'flow_coverage',
+  };
+}
+
 // ---------- 3. Luồng Tin (đọc chỉ-đọc news-triage.jsonl & news-assessment.jsonl nếu có) ----------
 function readJsonlSafe(filePath) {
   if (!fs.existsSync(filePath)) return [];
@@ -325,8 +367,11 @@ async function runReplay(opts = {}) {
     flowScoreFn: flowScore,
   };
   const derivsCtx = opts.derivsCtx || { bySignalId: new Map() };
+  const flowCtxFor = (sig) => (docCoverageHopLe(sig.flowCoverage)
+    ? flowCtxFromCoverage(sig.flowCoverage, sig.coin)
+    : flowCtx);
   const extractSensors = (sig) => ({
-    flow: policy.evaluateFlowSensor(sig, flowCtx),
+    flow: policy.evaluateFlowSensor(sig, flowCtxFor(sig)),
     news: policy.evaluateNewsSensor(sig, newsCtx),
     derivs: policy.evaluateDerivsSensor(sig, derivsCtx),
   });
@@ -353,6 +398,16 @@ async function runReplay(opts = {}) {
       d.id = `SYN-V1-${String(i + 1).padStart(4, '0')}`;
       d.tsVN = fmtVN(s.tsVao);
       d.vetoCheck = vetoCheck;
+      /* 10/12/2026 (P1): tín hiệu có coverage → nhãn "stored" (số trạm thấy lúc sinh).
+       * Tín hiệu cũ không có trường → giữ đường file-based, nhưng nhãn nullReason của
+       * flow là legacy_imputed: trạng thái kho lúc sinh KHÔNG được quan sát, chỉ suy lại
+       * từ file hiện tại. Quyết định/điểm/verdict không đổi. */
+      if (docCoverageHopLe(s.flowCoverage)) {
+        d.flowCoverageSource = 'stored';
+      } else {
+        d.flowCoverageSource = 'legacy_imputed';
+        if (d.nullReasons && d.nullReasons.flow) d.nullReasons.flow = 'legacy_imputed';
+      }
       out.push(d);
     }
     return { decisions: out, triggers, stats: policy.summarizeDecisions(out) };
@@ -488,6 +543,9 @@ module.exports = {
   loadNews,
   loadCalendar,
   flowScore,
+  docCoverageHopLe,
+  coverageToFlowScore,
+  flowCtxFromCoverage,
   checkCalendarVeto,
   runWave1Legacy,
   runReplay,

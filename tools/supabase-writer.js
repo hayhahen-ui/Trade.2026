@@ -205,6 +205,9 @@ function jsonOrNull(v) {
  * Bảng signals KHÔNG có các cột sau nên bị bỏ (vẫn còn trong file JSON nhánh data):
  * featureSnapshot, nnDanhGia, checklist, giaVaoKeHoach, daDanhGiaDen,
  * verdictGoc, lyDo, tsEntryMoPhong, nn (xác suất NN).
+ * flowCoverage ĐÃ có cột flow_coverage (jsonb, migration
+ * tools/sql/add-flow-coverage-column.sql) — trường không có cột sẽ MẤT ở lần nạp
+ * lại journal từ Supabase (station-run rowToRecord ghi đè store local).
  * tp2 = null: journal chỉ lưu TP1 (rec.tp); TP2 của engine không được journal giữ. */
 function mapSignal(r) {
   if (!r || typeof r !== "object") return null;
@@ -234,6 +237,7 @@ function mapSignal(r) {
     ob: jsonOrNull(r.ob),
     nen: jsonOrNull(r.nen),
     nguon: r.nguon === "browser" ? "browser" : "tram",
+    flow_coverage: jsonOrNull(r.flowCoverage),
   };
 }
 
