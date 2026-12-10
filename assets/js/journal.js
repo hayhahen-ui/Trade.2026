@@ -68,6 +68,9 @@ const JOURNAL = {
         ob: kq.chatLuongOB ? { diem: kq.chatLuongOB.diem, xepLoai: kq.chatLuongOB.xepLoai, cham: kq.chatLuongOB.soLanCham } : null,
         nen: kq.chatLuongNen ? { diem: kq.chatLuongNen.diem, xepLoai: kq.chatLuongNen.xepLoai, mau: (kq.chatLuongNen.mau[0] || null), viTri: kq.chatLuongNen.viTri } : null,
         checklist: (kq.checklist || []).filter(c => c.dat).map(c => c.id),
+        // 10/12/2026 (P1): trạng thái kho flow LÚC TÍN HIỆU SINH (null nếu đến từ
+        // đường cũ/web) — tầng eval dùng đúng số này thay vì suy lại từ file.
+        flowCoverage: kq.flowCoverage || null,
         // v2.17.1 (A03): snapshot đặc trưng v2 + assessment — trainer chỉ đọc snapshot đã lưu
         featureSnapshot: kq.featureSnapshot ? JSON.parse(JSON.stringify(kq.featureSnapshot)) : null,
         nnDanhGia: kq.nnDanhGia ? { mode: kq.nnDanhGia.mode, status: kq.nnDanhGia.status, p: kq.nnDanhGia.p, modelVersion: kq.nnDanhGia.modelVersion, calibrated: !!kq.nnDanhGia.calibrated } : null,
@@ -119,6 +122,9 @@ const JOURNAL = {
         ob: kq.chatLuongOB ? { diem: kq.chatLuongOB.diem, xepLoai: kq.chatLuongOB.xepLoai, cham: kq.chatLuongOB.soLanCham } : null,
         nen: kq.chatLuongNen ? { diem: kq.chatLuongNen.diem, xepLoai: kq.chatLuongNen.xepLoai, mau: (kq.chatLuongNen.mau[0] || null), viTri: kq.chatLuongNen.viTri } : null,
         checklist: (kq.checklist || []).filter(c => c.dat).map(c => c.id),
+        // 10/12/2026 (P1): coverage của LÚC SETUP được collector chép sang kq giấy
+        // (không tính lại lúc 23:45 khi kho đã xoay vòng).
+        flowCoverage: kq.flowCoverage || null,
         // v2.17.1 (A03): snapshot đặc trưng v2 + assessment (giấy vẫn lưu để đối chiếu, không train)
         featureSnapshot: kq.featureSnapshot ? JSON.parse(JSON.stringify(kq.featureSnapshot)) : null,
         nnDanhGia: kq.nnDanhGia ? { mode: kq.nnDanhGia.mode, status: kq.nnDanhGia.status, p: kq.nnDanhGia.p, modelVersion: kq.nnDanhGia.modelVersion, calibrated: !!kq.nnDanhGia.calibrated } : null,

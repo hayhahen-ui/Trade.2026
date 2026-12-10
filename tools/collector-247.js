@@ -150,6 +150,67 @@ async function chaySongSong(items, fn, gioiHan) {
   return kq;
 }
 
+/* ===== 10/12/2026 (P1) — COVERAGE KHO FLOW TẠI LÚC TÍN HIỆU SINH RA =====
+ * Tầng eval (tools/replay-evals.js) trước đây phải suy lại trạng thái kho bằng
+ * file hiện tại khi chấm lại tín hiệu cũ; kho live xoay vòng nên có thể sai.
+ * Nay trạm ghi lại đúng những gì nó thấy: đếm MỌI sự kiện trong cửa sổ 30'
+ * trước tsVao, KHÔNG lọc ngưỡng USD — cùng logic flowScore của replay-evals.
+ * coinTracked = coin có xuất hiện ở bất kỳ đâu trong kho (kể cả ngoài cửa sổ),
+ * đúng nghĩa byCoin của flowScore; nhờ vậy eval phân biệt được "coin lạ" với
+ * "coin có theo dõi nhưng 0 sự kiện trong 30'".
+ * Pipeline live KHÔNG thu funding (flow-collector/liq-feed chỉ có lệnh lớn +
+ * thanh lý) → ghi "not_collected", không bịa số.
+ * Fail-soft: kho đọc lỗi/rỗng → feedDead:true, counts 0; không ném ra ngoài. */
+const FLOW_COVERAGE_WINDOW_MS = 30 * 60e3;
+const FLOW_COVERAGE_STALE_MS = 45 * 60e3;
+
+function tinhFlowCoverage(kho, coin, tsVao) {
+  const at = Number.isFinite(+tsVao) && +tsVao > 0 ? +tsVao : Date.now();
+  const c = String(coin || "").toUpperCase();
+  const cov = {
+    at, windowMin: 30, coinTracked: false,
+    nWhales: 0, whaleBuyUsd: 0, whaleSellUsd: 0,
+    nLiqs: 0, liqLongUsd: 0, liqShortUsd: 0,
+    feedDead: false, stale: false, funding: "not_collected",
+  };
+  if (!kho || !Array.isArray(kho.whales) || !Array.isArray(kho.liqs)) { cov.feedDead = true; return cov; }
+  const tu = at - FLOW_COVERAGE_WINDOW_MS;
+  let moiNhat = null;
+  for (const e of kho.whales.concat(kho.liqs)) {
+    if (!e || typeof e !== "object") continue;
+    if (String(e.coin || "").toUpperCase() === c) cov.coinTracked = true;
+    const t = +e.ts;
+    if (Number.isFinite(t) && (moiNhat === null || t > moiNhat)) moiNhat = t;
+  }
+  cov.feedDead = moiNhat === null; // kho rỗng hoàn toàn (không sự kiện nào)
+  cov.stale = moiNhat !== null && moiNhat < at - FLOW_COVERAGE_STALE_MS;
+  for (const e of kho.whales) {
+    if (!e || typeof e !== "object" || String(e.coin || "").toUpperCase() !== c) continue;
+    const t = +e.ts, usd = +e.usd || 0;
+    if (!Number.isFinite(t) || t < tu || t > at) continue;
+    cov.nWhales++;
+    if (e.side === "BUY") cov.whaleBuyUsd += usd;
+    else if (e.side === "SELL") cov.whaleSellUsd += usd;
+  }
+  for (const e of kho.liqs) {
+    if (!e || typeof e !== "object" || String(e.coin || "").toUpperCase() !== c) continue;
+    const t = +e.ts, usd = +e.usd || 0;
+    if (!Number.isFinite(t) || t < tu || t > at) continue;
+    cov.nLiqs++;
+    if (e.huong === "LONG") cov.liqLongUsd += usd;
+    else if (e.huong === "SHORT") cov.liqShortUsd += usd;
+  }
+  return cov;
+}
+
+/* Đọc kho TƯƠI từ đĩa rồi tính coverage. docKhoFlow trả null khi file không
+ * đọc được → feedDead:true, vòng quét và hook/ghi journal vẫn chạy bình thường. */
+function docFlowCoverage(coin, tsVao) {
+  let kho = null;
+  try { kho = docKhoFlow(FLOW_STORE_PATH); } catch (e) { kho = null; }
+  return tinhFlowCoverage(kho, coin, tsVao);
+}
+
 async function main() {
   const batDau = Date.now();
   console.log(`[collector-247] bắt đầu ${new Date().toISOString()}`);
@@ -302,16 +363,29 @@ async function main() {
     /* 10/12/2026 (P0): ghi journal là bước RIÊNG, SAU hook. rec null (dedup 6h
      * cùng coin+hướng, hoặc engine đã ghi ở đường web) chỉ là thông tin — không
      * chặn hook phía trên. */
+    /* 10/12/2026 (P1): coverage kho flow ngay trước khi ghi journal — tín hiệu
+     * mang theo đúng những gì trạm thấy lúc sinh (cửa sổ 30' trước tsVao).
+     * Chỉ tính cho tín hiệu THẬT vì ghiNhan chỉ ghi LONG/SHORT. Fail-soft: lỗi
+     * (đọc kho, hoặc hàm không có trong ngữ cảnh test tách rời) không được chặn
+     * hook lẫn ghi journal — bản ghi vẫn vào với flowCoverage thiếu (null). */
+    if (tinHieuThat) {
+      try { kq.flowCoverage = docFlowCoverage(coin, kq.time || Date.now()); }
+      catch (e) { console.log(`  ⚠ [P1] coverage lỗi (bỏ qua): ${String(e.message || e).slice(0, 100)}`); }
+    }
     const rec = JOURNAL.ghiNhan(kq);
     if (rec) console.log(`  📝 mới: ${coin} ${rec.side} @${rec.giaVao} điểm ${rec.diem}`);
     else if (tinHieuThat) console.log(`  📝 [journal] bỏ qua ${coin} ${kq.verdict}: đã có bản ghi cùng coin+hướng trong 6h (hook đã chạy trước đó)`);
     // theo dõi setup tốt nhất trong ngày (có plan hợp lệ)
     const p = kq.plan;
     if (p && p.entry > 0 && p.sl > 0 && p.tp1 > 0 && (kq.score || 0) > (bestSetup.diem || -1)) {
+      /* 10/12/2026 (P1): tín hiệu giấy phải giữ coverage của LÚC SETUP, không
+       * tính lại lúc 23:45 (kho đã xoay vòng nên coverage sẽ khác/sai). */
+      if (!kq.flowCoverage) kq.flowCoverage = docFlowCoverage(coin, kq.time || Date.now());
       bestSetup = { ngay: ngayStr, diem: kq.score, coin, verdict: kq.verdict, side: kq.side,
         kq: { coin: kq.coin, verdict: kq.verdict, side: kq.side, score: kq.score, phase: kq.phase,
           time: kq.time, plan: { entry: p.entry, sl: p.sl, tp1: p.tp1, rr1: p.rr1 },
-          htf: kq.htf, killzone: kq.killzone, checklist: kq.checklist } };
+          htf: kq.htf, killzone: kq.killzone, checklist: kq.checklist,
+          flowCoverage: kq.flowCoverage || null } };
       try { sandbox.localStorage.setItem(BEST_K, JSON.stringify(bestSetup)); } catch {}
     }
   }
@@ -394,4 +468,7 @@ async function main() {
      chạy ngay sau collector trong cùng cron. */
 }
 
-main().catch((e) => { console.error("[collector-247] FAIL:", e); process.exit(1); });
+/* 10/12/2026 (P1): tách hàm coverage ra để test gọi được
+ * (tools/test-p1-flow-coverage.js). Chạy như script vẫn vào main() như cũ. */
+if (require.main === module) main().catch((e) => { console.error("[collector-247] FAIL:", e); process.exit(1); });
+module.exports = { tinhFlowCoverage, docFlowCoverage };
