@@ -171,35 +171,34 @@ function tinhFlowCoverage(kho, coin, tsVao) {
     at, windowMin: 30, coinTracked: false,
     nWhales: 0, whaleBuyUsd: 0, whaleSellUsd: 0,
     nLiqs: 0, liqLongUsd: 0, liqShortUsd: 0,
-    feedDead: false, stale: false, funding: "not_collected",
+    feedDead: true, stale: false, funding: "not_collected",
   };
-  if (!kho || !Array.isArray(kho.whales) || !Array.isArray(kho.liqs)) { cov.feedDead = true; return cov; }
+  if (!kho || !Array.isArray(kho.whales) || !Array.isArray(kho.liqs)) return cov;
   const tu = at - FLOW_COVERAGE_WINDOW_MS;
   let moiNhat = null;
-  for (const e of kho.whales.concat(kho.liqs)) {
-    if (!e || typeof e !== "object") continue;
-    if (String(e.coin || "").toUpperCase() === c) cov.coinTracked = true;
-    const t = +e.ts;
-    if (Number.isFinite(t) && (moiNhat === null || t > moiNhat)) moiNhat = t;
+  const so = v => typeof v === "string" && v.trim() ? Number(v) : v;
+  function dem(e, laWhale) {
+    if (!e || typeof e.coin !== "string" || !e.coin) return;
+    const t = so(e.ts), usd = so(e.usd);
+    if (!Number.isFinite(t) || t <= 0 || !Number.isFinite(usd) || usd < 0) return;
+    cov.feedDead = false;
+    if (t <= at && (moiNhat === null || t > moiNhat)) moiNhat = t;
+    if (e.coin.toUpperCase() !== c) return;
+    cov.coinTracked = true;
+    if (t < tu || t > at) return;
+    if (laWhale) {
+      cov.nWhales++;
+      if (e.side === "BUY") cov.whaleBuyUsd += usd;
+      else if (e.side === "SELL") cov.whaleSellUsd += usd;
+    } else {
+      cov.nLiqs++;
+      if (e.huong === "LONG") cov.liqLongUsd += usd;
+      else if (e.huong === "SHORT") cov.liqShortUsd += usd;
+    }
   }
-  cov.feedDead = moiNhat === null; // kho rỗng hoàn toàn (không sự kiện nào)
+  for (const e of kho.whales) dem(e, true);
+  for (const e of kho.liqs) dem(e, false);
   cov.stale = moiNhat !== null && moiNhat < at - FLOW_COVERAGE_STALE_MS;
-  for (const e of kho.whales) {
-    if (!e || typeof e !== "object" || String(e.coin || "").toUpperCase() !== c) continue;
-    const t = +e.ts, usd = +e.usd || 0;
-    if (!Number.isFinite(t) || t < tu || t > at) continue;
-    cov.nWhales++;
-    if (e.side === "BUY") cov.whaleBuyUsd += usd;
-    else if (e.side === "SELL") cov.whaleSellUsd += usd;
-  }
-  for (const e of kho.liqs) {
-    if (!e || typeof e !== "object" || String(e.coin || "").toUpperCase() !== c) continue;
-    const t = +e.ts, usd = +e.usd || 0;
-    if (!Number.isFinite(t) || t < tu || t > at) continue;
-    cov.nLiqs++;
-    if (e.huong === "LONG") cov.liqLongUsd += usd;
-    else if (e.huong === "SHORT") cov.liqShortUsd += usd;
-  }
   return cov;
 }
 

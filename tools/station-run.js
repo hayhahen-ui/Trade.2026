@@ -93,7 +93,7 @@ function rowToRecord(row) {
     giaVaoKeHoach: null,
     ngay: row.loai === "giay" ? ngayVN(tsVao) : null,
     nguon: row.nguon || "tram",
-    flowCoverage: parseJsonOrNull(row.flow_coverage),
+    flowCoverage: typeof row.flow_coverage === "string" ? parseJsonOrNull(row.flow_coverage) : row.flow_coverage ?? null,
   };
 }
 

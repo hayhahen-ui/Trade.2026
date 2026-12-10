@@ -146,6 +146,8 @@ console.log("[1b] tinhFlowCoverage — feedDead / stale / fail-soft");
 
   const hong = collector.tinhFlowCoverage({ last: {} }, "BTC", T);
   eq(hong.feedDead, true, "kho sai shape (thiếu whales/liqs) → feedDead = true");
+  const chiRac = { whales: [{ coin: "BTC", ts: null, usd: 1 }, { ts: T }], liqs: [] };
+  deep(collector.tinhFlowCoverage(chiRac, "BTC", T), rong, "kho chỉ có dòng hỏng → cùng coverage với kho rỗng");
 
   // Rác trong kho không được ném lỗi (fail-soft: vòng quét phải chạy tiếp)
   const rac = collector.tinhFlowCoverage({
@@ -167,6 +169,8 @@ console.log("[1b] tinhFlowCoverage — feedDead / stale / fail-soft");
   cu.liqs = [];
   const stale50 = collector.tinhFlowCoverage(cu, "BTC", T);
   eq(stale50.stale, true, "sự kiện mới nhất 50' trước → stale = true");
+  cu.whales.push({ coin: "ETH", ts: T + 1, usd: 1, side: "BUY" });
+  eq(collector.tinhFlowCoverage(cu, "BTC", T).stale, true, "sự kiện tương lai không làm mới feed tại T");
 
   cu.whales = [{ id: "old2", san: "okx", coin: "BTC", usd: 1000, side: "BUY", ts: T - 44 * 60e3 }];
   const stale44 = collector.tinhFlowCoverage(cu, "BTC", T);
@@ -190,8 +194,7 @@ console.log("[2] Paritas: coverage → điểm flow == flowScore trên cùng s�
   eq(replay.coverageToFlowScore(collector.tinhFlowCoverage(kho, "BTC", T)).nWhales, 3,
     "lệnh $9 vẫn được đếm — giống flowScore, không lọc ngưỡng USD");
 
-  // docCoverageHopLe: chỉ nhận object có at hợp lệ
-  eq(replay.docCoverageHopLe({ at: T }), true, "coverage có at hợp lệ → hợp lệ");
+  eq(replay.docCoverageHopLe({ at: T }), false, "chỉ có at → thiếu dữ liệu coverage");
   eq(replay.docCoverageHopLe(null), false, "coverage null → không hợp lệ");
   eq(replay.docCoverageHopLe({}), false, "coverage thiếu at → không hợp lệ");
   eq(replay.docCoverageHopLe({ at: "abc" }), false, "coverage at không phải số → không hợp lệ");
@@ -340,19 +343,19 @@ function recMau(i, coin, side, tsVao, extra) {
 
 async function runReplayFixture() {
   const covBTC = collector.tinhFlowCoverage(fixtureKho(), "BTC", T);
-  const covDead = collector.tinhFlowCoverage({ last: {}, whales: [], liqs: [] }, "ETH", T);
-  const covLac = collector.tinhFlowCoverage(fixtureKho(), "SOL", T);
+  const covDead = collector.tinhFlowCoverage({ last: {}, whales: [], liqs: [] }, "ETH", T + 60e3);
+  const covLac = collector.tinhFlowCoverage(fixtureKho(), "SOL", T + 120e3);
 
-  // 8 tín hiệu: 5 cũ (không coverage) trước, 3 có coverage sau (rơi vào holdout)
+  // 5 tín hiệu dùng file (thiếu coverage, thiếu trường hoặc sai thời điểm), rồi 3 có coverage.
   const goc = [
-    recMau(1, "BTC", "long", T - 9 * 60 * 60e3),
+    recMau(1, "BTC", "long", T - 9 * 60 * 60e3, { flowCoverage: covBTC }),
     recMau(2, "DOGE", "long", T - 8 * 60 * 60e3),
-    recMau(3, "BTC", "short", T - 7 * 60 * 60e3),
+    recMau(3, "BTC", "short", T - 7 * 60 * 60e3, { flowCoverage: { at: T - 7 * 60 * 60e3 } }),
     recMau(4, "XRP", "short", T - 6 * 60 * 60e3),
     recMau(5, "ADA", "long", T - 5 * 60 * 60e3),
-    recMau(6, "BTC", "long", T - 3 * 60 * 60e3, { flowCoverage: covBTC }),
-    recMau(7, "ETH", "long", T - 2 * 60 * 60e3, { flowCoverage: covDead }),
-    recMau(8, "SOL", "short", T - 1 * 60 * 60e3, { flowCoverage: covLac }),
+    recMau(6, "BTC", "long", covBTC.at, { flowCoverage: covBTC }),
+    recMau(7, "ETH", "long", covDead.at, { flowCoverage: covDead }),
+    recMau(8, "SOL", "short", covLac.at, { flowCoverage: covLac }),
   ];
   const khongCov = goc.map((r) => { const c = Object.assign({}, r); delete c.flowCoverage; return c; });
 
@@ -378,7 +381,7 @@ async function runReplayFixture() {
     const byTs = (res) => new Map(res.decisionsV1.map((d) => [d.ts, d]));
     const dA = byTs(A), dB = byTs(B);
 
-    // Tín hiệu cũ (1..5): không có coverage → nhãn legacy_imputed; kết quả y hệt khi
+    // Tín hiệu 1..5: thiếu coverage hợp lệ → nhãn legacy_imputed; kết quả y hệt khi
     // bỏ hẳn trường (đường file-based không đổi).
     for (const r of goc.slice(0, 5)) {
       const a = dA.get(r.tsVao), b = dB.get(r.tsVao);
@@ -427,7 +430,9 @@ async function runReplayFixture() {
     const rec = recMau(1, "BTC", "long", T, { flowCoverage: cov, ketQua: null });
     const row = writer.mapSignal(rec);
     ok(row != null, "mapSignal: map được bản ghi");
-    eq(typeof row.flow_coverage, "string", "mapSignal: flow_coverage là chuỗi JSON");
+    deep(row.flow_coverage, cov, "mapSignal: flow_coverage là object JSONB");
+    deep(station.rowToRecord({ ...row, flow_coverage: JSON.stringify(cov) }).flowCoverage, cov,
+      "rowToRecord: vẫn đọc được coverage đã lưu dạng chuỗi");
     eq(row.flow_coverage !== null, true, "mapSignal: flow_coverage có giá trị");
 
     const back = station.rowToRecord(row, {});
