@@ -505,13 +505,21 @@ class PaperBot {
   }
 
   /* ===== 08/12/2026 — NGẮT THEO $ (yêu cầu bot trạm) =====================
-   * P&L tạm tính ĐÃ TRỪ phí taker 2 chiều, đúng bằng con số sẽ ghi vào sổ khi
-   * đóng lệnh — để ngưỡng $ người dùng nhập khớp với PnL hiển thị. */
+   * 11/12/2026 (A1): HAI CON SỐ CỐ Ý KHÁC NHAU — không phải lỗi:
+   *   · _pnlGoc = P&L GIÁ, chỉ biến động giá, KHÔNG trừ phí → ngưỡng $ so với số này.
+   *   · _pnlNet = P&L ĐÃ TRỪ phí taker 2 chiều → chốt sổ (dongLenh) + hiển thị
+   *     (phiếu vị thế mở vePhieu trong tools/paperbot-station.js vẫn là net).
+   * Vì sao: KL $30K vừa khớp đã −$30.00 phí, nên ngưỡng $ so với net sẽ đóng lệnh
+   * ngay tick đầu dù giá chưa đi đâu (ENA 10/12/2026: mở 22:37:50, đóng 22:38:14). */
+  _pnlGoc(pos, gia) {
+    if (!(gia > 0)) return 0;
+    return (pos.side === "long" ? gia - pos.entry : pos.entry - gia) * pos.qty;
+  }
+
   _pnlNet(pos, gia) {
     if (!(gia > 0)) return 0;
-    const goc = (pos.side === "long" ? gia - pos.entry : pos.entry - gia) * pos.qty;
     const phi = pos.qty * (pos.entry + gia) * (this.config.phiPct || 0) / 100;
-    return goc - phi;
+    return this._pnlGoc(pos, gia) - phi;
   }
 
   /* Ngưỡng $ hiệu lực — đọc config HIỆN TẠI để người dùng sửa ô $ là áp ngay cho
@@ -527,13 +535,16 @@ class PaperBot {
   _kiemTraCatUsd(pos, gia, nguon) {
     const { lai, lo } = this._nguongCatUsd(pos);
     if (!lai && !lo) return false; // 0 = tắt: giữ nguyên hành vi SL/TP cũ
-    const pnl = this._pnlNet(pos, gia);
-    if (lai > 0 && pnl >= lai) {
-      this.dongLenh(pos, gia, `cắt $ lãi (${fmtUsd(pnl)} ≥ +${fmtUsd(lai)})`, nguon);
+    // A1: ngưỡng so với P&L GIÁ (chưa trừ phí); phí chỉ trừ khi chốt sổ (dongLenh).
+    const goc = this._pnlGoc(pos, gia);
+    const phi = pos.qty * (pos.entry + gia) * (this.config.phiPct || 0) / 100;
+    const gocTxt = (goc >= 0 ? "+" : "−") + fmtUsd(Math.abs(goc));
+    if (lai > 0 && goc >= lai) {
+      this.dongLenh(pos, gia, `cắt $ lãi (giá ${gocTxt} ≥ +${fmtUsd(lai)}, phí ${fmtUsd(phi)})`, nguon);
       return true;
     }
-    if (lo > 0 && pnl <= -lo) {
-      this.dongLenh(pos, gia, `cắt $ lỗ (${fmtUsd(pnl)} ≤ −${fmtUsd(lo)})`, nguon);
+    if (lo > 0 && goc <= -lo) {
+      this.dongLenh(pos, gia, `cắt $ lỗ (giá ${gocTxt} ≤ −${fmtUsd(lo)}, phí ${fmtUsd(phi)})`, nguon);
       return true;
     }
     return false;

@@ -221,13 +221,13 @@ async function main() {
     // Lượt đầu chỉ để có payload cũ (đẩy lần đầu là ĐÚNG: chưa có payload).
     await W.chay({
       storePath: fx.storePath, payloadPath: fx.payloadPath, lockPath: fx.lockPath,
-      fetchGia: async () => ({ BTC: 96200 }), docCfg: async () => null,
+      fetchGia: async () => ({ BTC: 96150 }), docCfg: async () => null,
       dayFile: () => ({ ok: true }),
     });
     let day = 0;
     const kq = await W.chay({
       storePath: fx.storePath, payloadPath: fx.payloadPath, lockPath: fx.lockPath,
-      fetchGia: async () => ({ BTC: 96200 }),
+      fetchGia: async () => ({ BTC: 96150 }),
       docCfg: async () => null,
       dayFile: () => { day++; return { ok: true }; },
     });

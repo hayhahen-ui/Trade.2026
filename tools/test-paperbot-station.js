@@ -218,6 +218,258 @@ async function main() {
   ok("P&L ≤ -$3 → ĐÓNG ngay", t3.tram.bot.state.positions.length === 0);
   ok("lý do đóng ghi 'cắt $ lỗ'", dong2 && /cắt \$ lỗ/.test(dong2.lyDo), dong2 && dong2.lyDo);
 
+  /* ---------- 3b. A1: ngưỡng $ so với P&L GIÁ, chốt sổ vẫn net ----------
+   * Số thật ENA 10/12/2026: entry 0.0990 · SL 0.09803571 · TP1 0.10092857 ·
+   * risk 3% của $10K = $300 · trần notional $30K → qty 303.030,3030 ·
+   * phí mở 303030,3030 × (0.0990 + 0.0990) × 0.05% = $30.00 · 1 tick = $30.30.
+   * Trước patch: net −$30.00 ≤ −$2 → đóng 24 giây sau khi mở, giá chưa đi đâu. */
+  console.log("\n[3b] A1 — cắt $ theo P&L giá (gross), chốt sổ vẫn net (số ENA)");
+  const ENA = { coin: "ENA", entry: 0.0990, sl: 0.09803571, tp1: 0.10092857 };
+  // minRR 1.9: SL/TP của ENA làm tròn 8 số nên RR = 0.00192857/0.00096429 = 1.99999 — hạ ngưỡng trong test để giữ đúng số thật, không đổi luật.
+  const CFG_ENA = { riskPct: 3, notionalMax: 30000, cooldownPhut: 0, maxViThe: 5, minRR: 1.9, catLaiUsd: 5, catLoUsd: 2 };
+  const moEna = async (cfg = {}) => {
+    const t = dungTram({ giaGia: { ENA: ENA.entry } });
+    await t.tram.apDungConfig();
+    Object.assign(t.tram.bot.config, CFG_ENA, cfg);
+    const r = await t.tram.sauTinHieu(tinHieu({ coin: ENA.coin, entry: ENA.entry, sl: ENA.sl, tp1: ENA.tp1 }), { id: "JENA" });
+    return { t, bot: t.tram.bot, r, pos: t.tram.bot.state.positions[0] };
+  };
+
+  /* 1. Mở ENA, tick đúng giá khớp → không đóng */
+  {
+    const { bot, r, pos } = await moEna();
+    ok("ENA mở từ tín hiệu trạm", r.daMo === true && !!pos, r.lyDo);
+    ok("KL đúng trần notional $30K / 0.0990 = 303.030,3030", !!pos && Math.abs(pos.qty - 30000 / ENA.entry) < 1e-6, pos && pos.qty.toFixed(4));
+    const phiMo = pos ? pos.qty * (pos.entry + pos.entry) * bot.config.phiPct / 100 : NaN;
+    ok("phí lúc mở = $30.00", Number.isFinite(phiMo) && Math.abs(phiMo - 30) < 0.01, phiMo.toFixed(2));
+    const goc0 = pos && typeof bot._pnlGoc === "function" ? bot._pnlGoc(pos, ENA.entry) : NaN;
+    const net0 = pos ? bot._pnlNet(pos, ENA.entry) : NaN;
+    ok("_pnlGoc KHÔNG trừ phí, _pnlNet trừ phí",
+      goc0 === 0 && Math.abs(net0 + 30) < 0.01,
+      `${goc0} / ${net0.toFixed(2)}`);
+    bot.onTick("ENA", ENA.entry, "REST");
+    ok("A1-1: tick đúng giá khớp 0.0990 → KHÔNG đóng (trước patch: net −$30 → đóng ngay)",
+      bot.state.positions.length === 1 && bot.state.history.length === 0,
+      bot.state.history[0] && bot.state.history[0].lyDo);
+  }
+
+  /* 2. Tick 0.0991 → cắt $ lãi theo gross, chốt sổ net ≈ +$0.28 */
+  {
+    const { bot } = await moEna();
+    bot.onTick("ENA", 0.0991, "REST");
+    const h = bot.state.history[0];
+    ok("A1-2: tick 0.0991 → đóng, lý do 'cắt $ lãi'",
+      bot.state.positions.length === 0 && h && /cắt \$ lãi/.test(h.lyDo), h && h.lyDo);
+    ok("A1-2: lý do ghi cả gross +$30.30 và phí",
+      h && /\+\$30\.30/.test(h.lyDo) && h.lyDo.includes("giá +$30.30 ≥ +$5.00, phí $30.02)"), h && h.lyDo);
+    ok("A1-2: gross +$30.30, net ≈ +$0.28 (phí ~$30.02)",
+      h && Math.abs(h.pnlGoc - 30.3) <= 0.02 && Math.abs(h.pnl - 0.28) <= 0.02 && Math.abs(h.phi - 30.02) <= 0.02,
+      h && `goc ${h.pnlGoc} · phi ${h.phi} · net ${h.pnl.toFixed(2)}`);
+  }
+
+  /* 3. Tick 0.0989 → cắt $ lỗ theo gross, chốt sổ net ≈ −$60.28 */
+  {
+    const { bot } = await moEna();
+    bot.onTick("ENA", 0.0989, "REST");
+    const h = bot.state.history[0];
+    ok("A1-3: tick 0.0989 → đóng, lý do 'cắt $ lỗ'",
+      bot.state.positions.length === 0 && h && /cắt \$ lỗ/.test(h.lyDo), h && h.lyDo);
+    ok("A1-3: lý do ghi gross −$30.30 và phí",
+      h && /−\$30\.30/.test(h.lyDo) && h.lyDo.includes("giá −$30.30 ≤ −$2.00, phí $29.98)"), h && h.lyDo);
+    ok("A1-3: gross −$30.30, net ≈ −$60.28 (phí ~$29.98)",
+      h && Math.abs(h.pnlGoc + 30.3) <= 0.02 && Math.abs(h.pnl + 60.28) <= 0.02,
+      h && `goc ${h.pnlGoc} · phi ${h.phi} · net ${h.pnl.toFixed(2)}`);
+  }
+
+  /* 4. Chốt sổ vẫn trừ phí: đóng tay tại 0.0990 → gross 0, net −$30.00 */
+  {
+    const { bot, pos } = await moEna();
+    if (pos) bot.dongLenh(pos, ENA.entry, "Đóng tay");
+    const h = bot.state.history[0];
+    ok("A1-4: đóng tay tại 0.0990 → chốt sổ net −$30.00, gross 0",
+      h && Math.abs(h.pnlGoc) <= 0.01 && Math.abs(h.pnl + 30) <= 0.01 && /Đóng tay/.test(h.lyDo),
+      h && `goc ${h.pnlGoc} · phi ${h.phi} · net ${h.pnl.toFixed(2)}`);
+    ok("A1-4: history pnl = pnlGoc − phi", h && Math.abs(h.pnl - (h.pnlGoc - h.phi)) <= 0.01,
+      h && `${h.pnl.toFixed(2)} vs ${(h.pnlGoc - h.phi).toFixed(2)}`);
+  }
+
+  /* 5. SL/TP/BE không đổi (tắt cắt $ để SL/TP tự do chạy) */
+  {
+    const a = await moEna({ catLaiUsd: 0, catLoUsd: 0 });
+    a.bot.onTick("ENA", ENA.sl, "REST");
+    const hSL = a.bot.state.history[0];
+    ok("A1-5: chạm SL vẫn đóng theo giá tick, lý do SL",
+      a.bot.state.positions.length === 0 && hSL && /SL/.test(hSL.lyDo) && Math.abs(hSL.giaThoat - ENA.sl) < 1e-9,
+      hSL && hSL.lyDo);
+    const b = await moEna({ catLaiUsd: 0, catLoUsd: 0 });
+    b.bot.onTick("ENA", ENA.tp1, "REST");
+    const hTP = b.bot.state.history[0];
+    ok("A1-5: chạm TP1 vẫn đóng theo giá tick, lý do TP",
+      b.bot.state.positions.length === 0 && hTP && /TP/.test(hTP.lyDo) && Math.abs(hTP.giaThoat - ENA.tp1) < 1e-9,
+      hTP && hTP.lyDo);
+    const c = await moEna({ catLaiUsd: 0, catLoUsd: 0 });
+    const r1 = ENA.entry + (ENA.entry - ENA.sl);
+    c.bot.onTick("ENA", r1, "REST");
+    const pBE = c.bot.state.positions[0];
+    ok("A1-5: +1R dời SL về entry, không đóng",
+      c.bot.state.positions.length === 1 && pBE && pBE.beDaDoi === true && pBE.sl === ENA.entry,
+      pBE && `${pBE.beDaDoi}/${pBE.sl}`);
+  }
+
+  /* 6. catLai/catLo = 0 → tắt cắt $, chỉ SL/TP */
+  {
+    const { bot } = await moEna({ catLaiUsd: 0, catLoUsd: 0 });
+    bot.onTick("ENA", 0.0991, "REST");
+    bot.onTick("ENA", 0.0989, "REST");
+    ok("A1-6: 0/0 → giá 0.0991 và 0.0989 không đóng lệnh",
+      bot.state.positions.length === 1 && bot.state.history.length === 0,
+      bot.state.history[0] && bot.state.history[0].lyDo);
+  }
+
+  /* 7. Cùng luật cho cả 2 đường: trạm (sauTinHieu → onTick REST) và tab (lệnh tay → onTick) */
+  {
+    const tTram = dungTram({ giaGia: { ENA: ENA.entry } });
+    await tTram.tram.apDungConfig();
+    Object.assign(tTram.tram.bot.config, CFG_ENA);
+    await tTram.tram.sauTinHieu(tinHieu({ coin: ENA.coin, entry: ENA.entry, sl: ENA.sl, tp1: ENA.tp1 }), { id: "JENA7" });
+    tTram.tram.bot.onTick("ENA", ENA.entry, "REST");
+    ok("A1-7 đường trạm: 0.0990 giữ lệnh, 0.0991 cắt $ lãi",
+      tTram.tram.bot.state.positions.length === 1 && (tTram.tram.bot.onTick("ENA", 0.0991, "REST"), tTram.tram.bot.state.positions.length === 0 && /cắt \$ lãi/.test(tTram.tram.bot.state.history[0]?.lyDo)),
+      tTram.tram.bot.state.history[0] && tTram.tram.bot.state.history[0].lyDo);
+
+    const tTab = dungTram({ giaGia: { ENA: ENA.entry } });
+    await tTab.tram.apDungConfig();
+    Object.assign(tTab.tram.bot.config, CFG_ENA);
+    const pTay = tTab.tram.bot.moLenhTay({ coin: ENA.coin, side: "long", san: "BINANCE", mode: "isolated", lev: 25, entry: ENA.entry, sl: ENA.sl, tp: ENA.tp1, qty: 30000 / ENA.entry });
+    tTab.tram.bot.onTick("ENA", ENA.entry, "REST");
+    ok("A1-7 đường tab: lệnh tay 0.0990 giữ lệnh (trước patch đóng ngay)",
+      !!pTay && tTab.tram.bot.state.positions.length === 1,
+      tTab.tram.bot.state.history[0] && tTab.tram.bot.state.history[0].lyDo);
+    tTab.tram.bot.onTick("ENA", 0.0991, "REST");
+    const hTay = tTab.tram.bot.state.history[0];
+    ok("A1-7 đường tab: 0.0991 cắt $ lãi theo gross +$30.30",
+      tTab.tram.bot.state.positions.length === 0 && hTay && /cắt \$ lãi/.test(hTay.lyDo) && Math.abs(hTay.pnlGoc - 30.3) <= 0.02,
+      hTay && hTay.lyDo);
+  }
+
+  /* ---------- 3c. A1 (SHORT): ngưỡng $ so với P&L GIÁ cho lệnh SHORT ----------
+   * Ảnh gương ENA LONG ở [3b]: entry 0.0990 · SL 0.09996429 (= entry + 0.00096429) ·
+   * TP1 0.09707143 (= entry − 0.00192857) · KL trần notional $30K / 0.0990 = 303.030,3030 ·
+   * phí mở 303030,3030 × (0.0990 + 0.0990) × 0.05% = $30.00 · 1 tick (0.0001) = $30.30 P&L giá.
+   * minRR 1.9: RR = 0.00192857 / 0.00096429 = 1.99999 do SL/TP làm tròn 8 số — hạ ngưỡng
+   * trong test để giữ đúng số thật, không đổi luật.
+   * ĐƯỜNG MỞ: sauTinHieu() — đường TRẠM, y như [3b]; KHÔNG dùng moLenhTay vì tín hiệu
+   * biểu diễn được side short qua bracket TP1 < entry < SL (bracketHopLe) và [3] đã mở
+   * SHORT SOL bằng đúng đường này.
+   * Vì sao test riêng SHORT: _pnlGoc đổi dấu theo side; sai dấu ở short thì ngưỡng $
+   * cắt ngược chiều (lãi thành lỗ, lỗ thành lãi). */
+  console.log("\n[3c] A1 SHORT — cắt $ theo P&L giá (gross), chốt sổ vẫn net (gương ENA)");
+  const ENA_S = { coin: "ENA", entry: 0.0990, sl: 0.09996429, tp1: 0.09707143 };
+  const CFG_ENA_S = { riskPct: 3, notionalMax: 30000, cooldownPhut: 0, maxViThe: 5, minRR: 1.9, catLaiUsd: 5, catLoUsd: 2 };
+  // bot.js ở base (chưa có A1) không có _pnlGoc, hoặc SHORT không mở được (pos thiếu) → trả NaN
+  // để assertion ĐỎ rõ ràng, không ném lỗi.
+  const gocCua = (b, p, g) => (p && typeof b._pnlGoc === "function" ? b._pnlGoc(p, g) : NaN);
+  const moShort = async (cfg = {}) => {
+    const t = dungTram({ giaGia: { ENA: ENA_S.entry } });
+    await t.tram.apDungConfig();
+    Object.assign(t.tram.bot.config, CFG_ENA_S, cfg);
+    const r = await t.tram.sauTinHieu(tinHieu({ coin: ENA_S.coin, side: "short", entry: ENA_S.entry, sl: ENA_S.sl, tp1: ENA_S.tp1 }), { id: "JENAS" });
+    return { t, bot: t.tram.bot, r, pos: t.tram.bot.state.positions[0] };
+  };
+
+  /* 1. Mở SHORT qua đường trạm, đo P&L, tick đúng giá khớp */
+  {
+    const { bot, r, pos } = await moShort();
+    ok("A1S-1: SHORT ENA mở từ tín hiệu trạm (sauTinHieu), side short",
+      r.daMo === true && !!pos && pos.side === "short", r.lyDo || (pos && pos.side));
+    ok("A1S-1: SL/TP đúng phía SHORT (TP1 < entry < SL)",
+      !!pos && Math.abs(pos.sl - ENA_S.sl) < 1e-9 && Math.abs(pos.tp - ENA_S.tp1) < 1e-9,
+      pos && `${pos.tp} < ${pos.entry} < ${pos.sl}`);
+    ok("A1S-1: KL đúng trần notional $30K / 0.0990 = 303.030,3030",
+      !!pos && Math.abs(pos.qty - 30000 / ENA_S.entry) < 1e-6, pos && pos.qty.toFixed(4));
+    const phiMo = pos ? pos.qty * (pos.entry + pos.entry) * bot.config.phiPct / 100 : NaN;
+    ok("A1S-1: phí lúc mở = $30.00", Number.isFinite(phiMo) && Math.abs(phiMo - 30) < 0.01, phiMo.toFixed(2));
+    // Điểm 2: _pnlGoc SHORT đổi dấu đúng — giá rơi là lãi, giá lên là lỗ.
+    const gocVao = gocCua(bot, pos, ENA_S.entry);
+    const gocLai = gocCua(bot, pos, 0.0989);
+    const gocLo = gocCua(bot, pos, 0.0991);
+    ok("A1S-2: _pnlGoc SHORT — entry 0 · 0.0989 (giá rơi) +$30.30 · 0.0991 (giá lên) −$30.30",
+      Math.abs(gocVao) <= 0.01 && Math.abs(gocLai - 30.3) <= 0.02 && Math.abs(gocLo + 30.3) <= 0.02,
+      `entry ${gocVao.toFixed(2)} · 0.0989 ${gocLai.toFixed(2)} · 0.0991 ${gocLo.toFixed(2)}`);
+    const netVao = pos ? bot._pnlNet(pos, ENA_S.entry) : NaN;
+    const netLai = pos ? bot._pnlNet(pos, 0.0989) : NaN;
+    const netLo = pos ? bot._pnlNet(pos, 0.0991) : NaN;
+    ok("A1S-2: _pnlNet SHORT = gross − phí — entry ≈ −$30.00 · 0.0989 ≈ +$0.32 · 0.0991 ≈ −$60.32",
+      Math.abs(netVao + 30) <= 0.02 && Math.abs(netLai - 0.32) <= 0.02 && Math.abs(netLo + 60.32) <= 0.02,
+      `entry ${netVao.toFixed(2)} · 0.0989 ${netLai.toFixed(2)} · 0.0991 ${netLo.toFixed(2)}`);
+    bot.onTick("ENA", ENA_S.entry, "REST");
+    ok("A1S-3: tick đúng giá khớp 0.0990 → KHÔNG đóng (trước patch: net −$30 → đóng ngay)",
+      bot.state.positions.length === 1 && bot.state.history.length === 0,
+      bot.state.history[0] && bot.state.history[0].lyDo);
+  }
+
+  /* 2. Tick 0.0989 (SHORT lãi) → cắt $ lãi theo gross, chốt sổ net ≈ +$0.32 */
+  {
+    const { bot } = await moShort();
+    bot.onTick("ENA", 0.0989, "REST");
+    const h = bot.state.history[0];
+    ok("A1S-4: tick 0.0989 → đóng, lý do 'cắt $ lãi'",
+      bot.state.positions.length === 0 && h && /cắt \$ lãi/.test(h.lyDo), h && h.lyDo);
+    ok("A1S-4: lý do ghi cả gross +$30.30 và phí",
+      h && /\+\$30\.30/.test(h.lyDo) && h.lyDo.includes("giá +$30.30 ≥ +$5.00, phí $29.98)"), h && h.lyDo);
+    ok("A1S-4: gross +$30.30, net ≈ +$0.32 (phí ~$29.98)",
+      h && Math.abs(h.pnlGoc - 30.3) <= 0.02 && Math.abs(h.pnl - 0.32) <= 0.02 && Math.abs(h.phi - 29.98) <= 0.02,
+      h && `goc ${h.pnlGoc} · phi ${h.phi} · net ${h.pnl.toFixed(2)}`);
+  }
+
+  /* 3. Tick 0.0991 (SHORT lỗ) → cắt $ lỗ theo gross, chốt sổ net ≈ −$60.32 */
+  {
+    const { bot } = await moShort();
+    bot.onTick("ENA", 0.0991, "REST");
+    const h = bot.state.history[0];
+    ok("A1S-5: tick 0.0991 → đóng, lý do 'cắt $ lỗ'",
+      bot.state.positions.length === 0 && h && /cắt \$ lỗ/.test(h.lyDo), h && h.lyDo);
+    ok("A1S-5: lý do ghi gross −$30.30 và phí",
+      h && /−\$30\.30/.test(h.lyDo) && h.lyDo.includes("giá −$30.30 ≤ −$2.00, phí $30.02)"), h && h.lyDo);
+    ok("A1S-5: gross −$30.30, net ≈ −$60.32 (phí ~$30.02)",
+      h && Math.abs(h.pnlGoc + 30.3) <= 0.02 && Math.abs(h.pnl + 60.32) <= 0.02 && Math.abs(h.phi - 30.02) <= 0.02,
+      h && `goc ${h.pnlGoc} · phi ${h.phi} · net ${h.pnl.toFixed(2)}`);
+  }
+
+  /* 4. SL/TP/BE cho SHORT không đổi (tắt cắt $ bằng 0/0) */
+  {
+    const a = await moShort({ catLaiUsd: 0, catLoUsd: 0 });
+    a.bot.onTick("ENA", ENA_S.sl, "REST");
+    const hSL = a.bot.state.history[0];
+    ok("A1S-6: SHORT chạm SL 0.09996429 → đóng theo giá tick, lý do SL",
+      a.bot.state.positions.length === 0 && hSL && /SL/.test(hSL.lyDo) && Math.abs(hSL.giaThoat - ENA_S.sl) < 1e-9,
+      hSL && hSL.lyDo);
+    const b = await moShort({ catLaiUsd: 0, catLoUsd: 0 });
+    b.bot.onTick("ENA", ENA_S.tp1, "REST");
+    const hTP = b.bot.state.history[0];
+    ok("A1S-6: SHORT chạm TP1 0.09707143 → đóng theo giá tick, lý do TP",
+      b.bot.state.positions.length === 0 && hTP && /TP/.test(hTP.lyDo) && Math.abs(hTP.giaThoat - ENA_S.tp1) < 1e-9,
+      hTP && hTP.lyDo);
+    const c = await moShort({ catLaiUsd: 0, catLoUsd: 0 });
+    const r1S = ENA_S.entry - (ENA_S.sl - ENA_S.entry); // 0.09803571 = +1R của SHORT
+    c.bot.onTick("ENA", r1S, "REST");
+    const pBE = c.bot.state.positions[0];
+    ok("A1S-6: SHORT +1R (0.09803571) dời SL về entry, không đóng",
+      c.bot.state.positions.length === 1 && pBE && pBE.beDaDoi === true && pBE.sl === ENA_S.entry,
+      pBE && `${pBE.beDaDoi}/${pBE.sl}`);
+  }
+
+  /* 5. phiPct = 0 → _pnlNet bằng đúng _pnlGoc (không phí) */
+  {
+    const { bot, pos } = await moShort({ phiPct: 0 });
+    const g = 0.0989;
+    const gross = gocCua(bot, pos, g);
+    const net = pos ? bot._pnlNet(pos, g) : NaN;
+    ok("A1S-7: phiPct 0 → _pnlNet = _pnlGoc (phí 0)",
+      Math.abs(gross - 30.30) < 0.01 && Math.abs(net - gross) < 1e-9,
+      `${gross} / ${net.toFixed(2)}`);
+  }
+
   /* ---------- 4. Thứ tự: hook trước khi journal ra đĩa (trước relay) ---------- */
   console.log("\n[4] Thứ tự hook < luuStore (trước cả 2 đường relay)");
   const src = fs.readFileSync(path.join(ROOT, "tools/collector-247.js"), "utf8");
