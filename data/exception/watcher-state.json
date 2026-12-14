@@ -2,8 +2,8 @@
  "version": 1,
  "startedAt": 1795698969381,
  "lastBarTs": {
-  "15m": 1797289200,
-  "1m": 1797290460
+  "15m": 1797290100,
+  "1m": 1797291360
  },
  "lastFire": {
   "1m-fast:DOWN": 1797287580000,
@@ -15,23 +15,9 @@
   {
    "alertId": "E-1797287580-1m-fast:DOWN",
    "coin": "BTC",
-   "mark": 60,
-   "baseClose": 45863.98,
-   "dueTs": 1797291180000
-  },
-  {
-   "alertId": "E-1797287580-1m-fast:DOWN",
-   "coin": "BTC",
    "mark": 240,
    "baseClose": 45863.98,
    "dueTs": 1797301980000
-  },
-  {
-   "alertId": "E-1797287580-1m-fast:DOWN",
-   "coin": "ETH",
-   "mark": 60,
-   "baseClose": 1397.2,
-   "dueTs": 1797291180000
   },
   {
    "alertId": "E-1797287580-1m-fast:DOWN",
@@ -43,13 +29,6 @@
   {
    "alertId": "E-1797287580-1m-fast:DOWN",
    "coin": "SOL",
-   "mark": 60,
-   "baseClose": 55.5,
-   "dueTs": 1797291180000
-  },
-  {
-   "alertId": "E-1797287580-1m-fast:DOWN",
-   "coin": "SOL",
    "mark": 240,
    "baseClose": 55.5,
    "dueTs": 1797301980000
@@ -57,13 +36,6 @@
   {
    "alertId": "E-1797287400-15m:DOWN",
    "coin": "BTC",
-   "mark": 60,
-   "baseClose": 45697.2,
-   "dueTs": 1797291000000
-  },
-  {
-   "alertId": "E-1797287400-15m:DOWN",
-   "coin": "BTC",
    "mark": 240,
    "baseClose": 45697.2,
    "dueTs": 1797301800000
@@ -71,23 +43,9 @@
   {
    "alertId": "E-1797287400-15m:DOWN",
    "coin": "ETH",
-   "mark": 60,
-   "baseClose": 1387.44,
-   "dueTs": 1797291000000
-  },
-  {
-   "alertId": "E-1797287400-15m:DOWN",
-   "coin": "ETH",
    "mark": 240,
    "baseClose": 1387.44,
    "dueTs": 1797301800000
-  },
-  {
-   "alertId": "E-1797287400-15m:DOWN",
-   "coin": "SOL",
-   "mark": 60,
-   "baseClose": 55.26,
-   "dueTs": 1797291000000
   },
   {
    "alertId": "E-1797287400-15m:DOWN",
@@ -97,7 +55,7 @@
    "dueTs": 1797301800000
   }
  ],
- "lastPollAt": 1797290534254,
+ "lastPollAt": 1797291429367,
  "channels": {
   "telegram": {
    "lastSentAt": 0
@@ -111,8 +69,8 @@
  },
  "counters": {
   "alerts": 47,
-  "forwards": 411,
-  "polls": 5128,
+  "forwards": 417,
+  "polls": 5131,
   "fetchErrors": 0
  }
 }
