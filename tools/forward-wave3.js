@@ -53,10 +53,11 @@ function check(ok, code = 'INTEGRITY') {
   if (!ok) throw Object.assign(new Error(code), { waveCode: code });
 }
 
-function manifest(t0) {
+function manifest(t0, wire) {
   return {
     t0, mid: t0 + SPEC.halfWeeks * 7 * DAY, t1: t0 + SPEC.weeks * 7 * DAY,
     spec: SPEC, specSha256: digest(SPEC),
+    ...(wire && { wiring: wire.binding }),
     toolSha256: sha(fs.readFileSync(__filename)),
     testSha256: sha(fs.readFileSync(path.join(__dirname, 'test-forward-wave3.js'))),
   };
@@ -72,13 +73,13 @@ function save(file, text, flags, mode = 0o600) {
   } finally { fs.closeSync(fd); }
 }
 
-function openBook(dir, init, now) {
+function openBook(dir, init, now, wire) {
   const config = path.join(dir, 'manifest.json');
   const ledger = path.join(dir, 'ledger.jsonl');
   const head = path.join(dir, 'head.json');
   if (init) {
-    check(fs.readdirSync(dir).length === 1, 'DIR_NOT_EMPTY'); // chỉ còn lock của lệnh này
-    save(config, JSON.stringify(manifest(now), null, 2) + '\n', 'wx', 0o400);
+    check(fs.readdirSync(dir).length === (wire ? 0 : 1), 'DIR_NOT_EMPTY');
+    save(config, JSON.stringify(manifest(now, wire), null, 2) + '\n', 'wx', 0o400);
     save(ledger, '', 'wx');
   }
   for (const file of init ? [config, ledger] : [config, ledger, head]) {
@@ -88,7 +89,8 @@ function openBook(dir, init, now) {
   const raw = fs.readFileSync(config);
   let m;
   try { m = JSON.parse(raw); } catch { check(false, 'MANIFEST_CHANGED'); }
-  check(Number.isSafeInteger(m?.t0) && raw.equals(Buffer.from(JSON.stringify(manifest(m.t0), null, 2) + '\n')),
+  check(!m?.wiring || wire, 'WIRED_ONLY');
+  check(Number.isSafeInteger(m?.t0) && raw.equals(Buffer.from(JSON.stringify(manifest(m.t0, wire), null, 2) + '\n')),
     'MANIFEST_CHANGED');
   const manifestHash = sha(raw);
   let tail = manifestHash;
@@ -104,6 +106,7 @@ function openBook(dir, init, now) {
   function append(batch) {
     if (!batch.length) return;
     const text = batch.map(add).join('');
+    if (wire) return wire.commit(text, JSON.parse(checkpoint()));
     save(ledger, text, fs.constants.O_WRONLY | fs.constants.O_APPEND);
     const tmp = head + '.next';
     save(tmp, checkpoint(), 'wx');
@@ -111,6 +114,7 @@ function openBook(dir, init, now) {
   }
   if (init) append([{ type: 'OPEN', at: now, manifestHash }]);
   else {
+    if (wire) wire.recover(manifestHash);
     check(!fs.existsSync(head + '.next'));
     const bytes = fs.readFileSync(ledger);
     const lines = bytes.toString('utf8').split('\n');
@@ -126,6 +130,7 @@ function openBook(dir, init, now) {
     check(offset === bytes.length && events[0]?.type === 'OPEN' && events[0].manifestHash === manifestHash);
     check(fs.readFileSync(head, 'utf8') === checkpoint());
   }
+  if (wire) wire.verify(JSON.parse(checkpoint()));
   check(now >= events.at(-1).at, 'CLOCK_ROLLBACK');
   return { m, manifestHash, events, append, tail: () => tail };
 }
@@ -186,10 +191,16 @@ function candidate(r, now, m, last) {
   return { type: 'ACCEPT', at: now, signal: { coin, tsVao, diem, giaVao, sl, tp, side: SPEC.side } };
 }
 
-function ingest(book, now, s, input) {
+function ingest(book, now, s, input, receipts) {
   const rows = Array.isArray(input) ? input : [input];
   check(rows.length, 'EMPTY_BATCH');
-  book.append(rows.map(r => candidate(r, now, book.m, s.last)));
+  book.append(rows.map((r, i) => {
+    const event = candidate(r, now, book.m, s.last);
+    if (!receipts) return event;
+    // Cursor theo id và quyết định dùng chung một dòng hash, kể cả khi đã lỡ hạn.
+    const missed = event.reason === 'LATE' || event.reason === 'OUTSIDE_WINDOW';
+    return { ...event, receipt: receipts[i], missed };
+  }));
 }
 
 // Không ép null, boolean hay chuỗi rỗng thành giá hoặc thời gian.
@@ -231,9 +242,10 @@ async function load(r, now) {
   } catch { return { retry: 'API_ERROR' }; }
 }
 
-async function score(book, now, s) {
+async function score(book, now, s, limit = Infinity) {
   const batch = [];
   for (const r of s.pending) {
+    if (batch.length >= limit) break;
     if (now < firstMinute(r.tsVao) + horizon) continue;
     const data = await load(r, now);
     const event = { at: now, ref: r.seq };
@@ -367,6 +379,50 @@ async function report(book, now, s) {
   return result;
 }
 
+// Đường có anchor dùng cùng ingest/score/status/report. Mọi ghi phải đi qua
+// commit, kể cả SEAL. Không cho CLI standalone ghi vòng qua anchor.
+async function runWired(cmd, wire) {
+  const now = Date.now();
+  const book = openBook(wire.dir, cmd === 'init', now, wire);
+  const seen = new Set(), retry = new Map();
+  for (const e of book.events) {
+    if (e.receipt) {
+      check(!seen.has(e.receipt.id));
+      seen.add(e.receipt.id);
+    }
+    if (e.type === 'RETRY') retry.set(e.ref, e.at);
+  }
+  const s = state(book);
+  if (cmd === 'report') {
+    check(!wire.binding.shadow && now >= book.m.t1, 'BLIND');
+    check(s.sealed || !wire.read(seen, true).length, 'PENDING_INGEST');
+    return report(book, now, s);
+  }
+  if (cmd === 'once' && !s.sealed) {
+    const items = wire.read(seen);
+    if (items.length) {
+      const at = Date.now();
+      check(at >= now && items.every(x => x.receipt.capturedAt <= at), 'CLOCK_ROLLBACK');
+      ingest(book, at, s, items.map(x => x.signal), items.map(x => x.receipt));
+    }
+    // Chỉ một yêu cầu mỗi vòng. Coin lỗi không chặn lần nhận kế tiếp.
+    const at = Date.now();
+    check(at >= book.events.at(-1).at, 'CLOCK_ROLLBACK');
+    s.pending = s.pending.filter(r => !retry.has(r.seq) || at - retry.get(r.seq) >= wire.binding.retryMs);
+    await score(book, at, s, 1);
+  }
+  const result = status(book, Date.now());
+  let missed = 0, maxQueueMs = 0;
+  for (const e of book.events) {
+    if (!e.receipt) continue;
+    seen.add(e.receipt.id);
+    if (e.missed) missed++;
+    maxQueueMs = Math.max(maxQueueMs, e.at - e.receipt.capturedAt);
+  }
+  return { ...result, cohortId: wire.binding.cohortId, shadow: wire.binding.shadow,
+    missed, cursorCount: seen.size, maxQueueMs, queued: s.sealed ? 0 : wire.read(seen).length };
+}
+
 async function main(args) {
   const [cmd, flag, dir] = args;
   check(args.length === 3 && ['init', 'ingest', 'score', 'status', 'report'].includes(cmd) &&
@@ -403,6 +459,5 @@ if (require.main === module) {
     process.exitCode = 1;
   });
 } else {
-  // Hàm thuần cho fixture. Không xuất hàm đọc sổ, đổi thời gian hay mở khóa.
-  module.exports = { clusterCI, decide, evaluate, replay, windowOf };
+  module.exports = { clusterCI, decide, evaluate, replay, windowOf, runWired };
 }
