@@ -323,7 +323,17 @@ async function main() {
     /* 10/12/2026 (P0): ghiJournal=false — đường trạm ghi journal MỘT lần, SAU khi
      * hook bot đã chạy (trước đây engine ghi trước nên lần ghi của collector
      * dedup trả null và hook bị bỏ qua → bot trạm 0 lệnh). */
-    try { return { coin, kq: await phanTichCoin(coin, ctxQuet, { ghiJournal: false }) }; }
+    try {
+      const kq = await phanTichCoin(coin, ctxQuet, { ghiJournal: false });
+      // Wave 3 lấy verdict thật ngay khi coin trả về, không đợi cả nhóm hay
+      // JOURNAL.ghiNhan (có thể trả null khi đủ 300). Không sửa kq của bot.
+      if ((process.env.WAVE3_SPOOL || process.env.WAVE3_SOURCE) &&
+          (kq?.verdict === "LONG" || kq?.verdict === "SHORT")) {
+        try { require("./wire-wave3.js").capture(kq); }
+        catch (e) { console.error("[wave3] STOP", e.waveCode || "SPOOL_ERROR"); }
+      }
+      return { coin, kq };
+    }
     catch (e) { return { coin, loi: e }; }
   }, SONG_SONG_TOI_DA);
   luuKlineCache(KLINE_CACHE_PATH, klineCache); // H3: lưu cache nến cuối vòng (best-effort)

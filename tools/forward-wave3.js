@@ -2,7 +2,7 @@
 // Node >= 18. Dùng một thư mục riêng (mới hoặc rỗng) cho một cohort.
 // node tools/forward-wave3.js init|ingest|score|status|report --dir DIR
 // ingest nhận một object hoặc mảng JSON từ stdin, trước trần lưu trữ của trạm.
-// Ví dụ trường: {coin,side:"short",tsVao,diem,giaVao,sl,tp,loai:"that"}.
+// Ví dụ trường: {coin,side:"short",tsVao,diem,giaVaoKeHoach,sl,tp,loai:"that"}.
 // score lưu cam kết cửa sổ nến. report đối chiếu lại sau T1 rồi chốt một lần.
 // Lưu riêng hash manifest và các checkpoint trả về để phát hiện rollback cả thư mục.
 const fs = require('node:fs');
@@ -16,11 +16,13 @@ const SPEC = Object.freeze({
   weeks: 40, halfWeeks: 20, expectedN: 132, minN: 100, minDays: 50,
   clock: 'Date.now UTC ms; [t0,mid), [mid,t1); tsVao for day and half; no early stop',
   source: 'stdin JSON object or array; loai absent/that; side short/SHORT; verdict absent/SHORT; coin A-Z0-9',
-  fields: 'tsVao integer UTC ms; diem finite [0,100]; numeric giaVao/sl/tp; no outcome fields consumed',
+  fields: 'tsVao integer UTC ms; diem finite [0,100]; numeric giaVaoKeHoach/sl/tp; legacy giaVao is plan only',
   intake: 't0 <= tsVao <= receipt < t1 and receipt before first subsequent 1m candle closes',
   dedup: 'first valid real SHORT per coin in receipt order, before score threshold; no history before t0',
   cooldownHours: 6, side: 'short', minScore: 85, maxScore: 100,
-  prices: '0 < tp < giaVao < sl; supplied giaVao only; 1R = sl - giaVao',
+  plan: 'ingest checks 0 < tp < giaVaoKeHoach < sl; keep plan for audit only',
+  entryReplay: 'bars[0].open = bars[0][1] at first closed 1m openTime > tsVao; 1R = sl - entryReplay',
+  invalidEntry: 'SHORT requires tp < entryReplay < sl; otherwise EXCLUDE khong_hop_le before MARK and FT',
   endpoint: 'https://data-api.binance.vision/api/v3/klines',
   pairSuffix: 'USDT', interval: '1m', limit: 241, timeoutMs: 10000,
   horizonMinutes: 240, maxEntryLagMs: 120000,
@@ -28,7 +30,7 @@ const SPEC = Object.freeze({
   missing: 'retry on next score; exclude absent symbol/entry/gap only at or after both T1 and latest maturity',
   recovery: 'transport, malformed payload or changed commitment block finalization; no manual skips',
   primary: 'MARK last close; equal weight per completed signal; gate n/days count completed MARK only',
-  returns: 'gross=(giaVao-exit)/risk; cost=(giaVao+exit)*7/10000/risk; stress changes cost only',
+  returns: 'gross=(entryReplay-exit)/risk; cost=(entryReplay+exit)*7/10000/risk; stress changes cost only',
   firstTouch: 'include entry; open > sl after entry takes priority; dual touch excludes FT only; else tp/sl/last close',
   costBpsPerSide: 7, stress: 1.5, pfMin: 1.2, dropTop: 3,
   pf: 'sum positive net / abs(sum negative net); positive only = +Infinity; all zero = undefined',
@@ -53,10 +55,11 @@ function check(ok, code = 'INTEGRITY') {
   if (!ok) throw Object.assign(new Error(code), { waveCode: code });
 }
 
-function manifest(t0) {
+function manifest(t0, wire) {
   return {
     t0, mid: t0 + SPEC.halfWeeks * 7 * DAY, t1: t0 + SPEC.weeks * 7 * DAY,
     spec: SPEC, specSha256: digest(SPEC),
+    ...(wire && { wiring: wire.binding }),
     toolSha256: sha(fs.readFileSync(__filename)),
     testSha256: sha(fs.readFileSync(path.join(__dirname, 'test-forward-wave3.js'))),
   };
@@ -72,13 +75,13 @@ function save(file, text, flags, mode = 0o600) {
   } finally { fs.closeSync(fd); }
 }
 
-function openBook(dir, init, now) {
+function openBook(dir, init, now, wire) {
   const config = path.join(dir, 'manifest.json');
   const ledger = path.join(dir, 'ledger.jsonl');
   const head = path.join(dir, 'head.json');
   if (init) {
-    check(fs.readdirSync(dir).length === 1, 'DIR_NOT_EMPTY'); // chỉ còn lock của lệnh này
-    save(config, JSON.stringify(manifest(now), null, 2) + '\n', 'wx', 0o400);
+    check(fs.readdirSync(dir).length === (wire ? 0 : 1), 'DIR_NOT_EMPTY');
+    save(config, JSON.stringify(manifest(now, wire), null, 2) + '\n', 'wx', 0o400);
     save(ledger, '', 'wx');
   }
   for (const file of init ? [config, ledger] : [config, ledger, head]) {
@@ -88,7 +91,8 @@ function openBook(dir, init, now) {
   const raw = fs.readFileSync(config);
   let m;
   try { m = JSON.parse(raw); } catch { check(false, 'MANIFEST_CHANGED'); }
-  check(Number.isSafeInteger(m?.t0) && raw.equals(Buffer.from(JSON.stringify(manifest(m.t0), null, 2) + '\n')),
+  check(!m?.wiring || wire, 'WIRED_ONLY');
+  check(Number.isSafeInteger(m?.t0) && raw.equals(Buffer.from(JSON.stringify(manifest(m.t0, wire), null, 2) + '\n')),
     'MANIFEST_CHANGED');
   const manifestHash = sha(raw);
   let tail = manifestHash;
@@ -104,6 +108,7 @@ function openBook(dir, init, now) {
   function append(batch) {
     if (!batch.length) return;
     const text = batch.map(add).join('');
+    if (wire) return wire.commit(text, JSON.parse(checkpoint()));
     save(ledger, text, fs.constants.O_WRONLY | fs.constants.O_APPEND);
     const tmp = head + '.next';
     save(tmp, checkpoint(), 'wx');
@@ -111,6 +116,7 @@ function openBook(dir, init, now) {
   }
   if (init) append([{ type: 'OPEN', at: now, manifestHash }]);
   else {
+    if (wire) wire.recover(manifestHash);
     check(!fs.existsSync(head + '.next'));
     const bytes = fs.readFileSync(ledger);
     const lines = bytes.toString('utf8').split('\n');
@@ -126,6 +132,7 @@ function openBook(dir, init, now) {
     check(offset === bytes.length && events[0]?.type === 'OPEN' && events[0].manifestHash === manifestHash);
     check(fs.readFileSync(head, 'utf8') === checkpoint());
   }
+  if (wire) wire.verify(JSON.parse(checkpoint()));
   check(now >= events.at(-1).at, 'CLOCK_ROLLBACK');
   return { m, manifestHash, events, append, tail: () => tail };
 }
@@ -169,7 +176,9 @@ function status(book, now) {
 function candidate(r, now, m, last) {
   const reject = (reason, reserve) => ({ type: 'REJECT', at: now, reason, sourceHash: digest(r), reserve });
   if (!r || typeof r !== 'object' || Array.isArray(r)) return reject('BAD_RECORD');
-  const { coin, tsVao, diem, giaVao, sl, tp } = r;
+  const { coin, tsVao, diem, sl, tp } = r;
+  // Chuẩn hóa tên cũ của stdin ngay tại biên. Sổ chỉ lưu giá kế hoạch.
+  const giaVaoKeHoach = Object.hasOwn(r, 'giaVaoKeHoach') ? r.giaVaoKeHoach : r.giaVao;
   if (r.loai !== undefined && r.loai !== 'that') return reject('NOT_REAL');
   if (!['short', 'SHORT'].includes(r.side) || (r.verdict !== undefined && r.verdict !== 'SHORT'))
     return reject('NOT_SHORT');
@@ -177,19 +186,26 @@ function candidate(r, now, m, last) {
   if (!Number.isSafeInteger(tsVao) || tsVao < m.t0 || tsVao >= m.t1 || tsVao > now || now >= m.t1)
     return reject('OUTSIDE_WINDOW');
   if (now >= firstMinute(tsVao) + MINUTE) return reject('LATE');
-  if (![giaVao, sl, tp].every(positive) || !(tp < giaVao && giaVao < sl)) return reject('BAD_BRACKET');
+  if (![giaVaoKeHoach, sl, tp].every(positive) || !(tp < giaVaoKeHoach && giaVaoKeHoach < sl))
+    return reject('BAD_BRACKET');
   if (!Number.isFinite(diem) || diem < 0 || diem > SPEC.maxScore) return reject('BAD_SCORE');
   if (last.has(coin) && tsVao - last.get(coin) < SPEC.cooldownHours * 60 * MINUTE)
     return reject('DUPLICATE_6H');
   last.set(coin, tsVao);
   if (diem < SPEC.minScore) return reject('BELOW_85', { coin, tsVao });
-  return { type: 'ACCEPT', at: now, signal: { coin, tsVao, diem, giaVao, sl, tp, side: SPEC.side } };
+  return { type: 'ACCEPT', at: now, signal: { coin, tsVao, diem, giaVaoKeHoach, sl, tp, side: SPEC.side } };
 }
 
-function ingest(book, now, s, input) {
+function ingest(book, now, s, input, receipts) {
   const rows = Array.isArray(input) ? input : [input];
   check(rows.length, 'EMPTY_BATCH');
-  book.append(rows.map(r => candidate(r, now, book.m, s.last)));
+  book.append(rows.map((r, i) => {
+    const event = candidate(r, now, book.m, s.last);
+    if (!receipts) return event;
+    // Cursor theo id và quyết định dùng chung một dòng hash, kể cả khi đã lỡ hạn.
+    const missed = event.reason === 'LATE' || event.reason === 'OUTSIDE_WINDOW';
+    return { ...event, receipt: receipts[i], missed };
+  }));
 }
 
 // Không ép null, boolean hay chuỗi rỗng thành giá hoặc thời gian.
@@ -231,16 +247,18 @@ async function load(r, now) {
   } catch { return { retry: 'API_ERROR' }; }
 }
 
-async function score(book, now, s) {
+async function score(book, now, s, limit = Infinity) {
   const batch = [];
   for (const r of s.pending) {
+    if (batch.length >= limit) break;
     if (now < firstMinute(r.tsVao) + horizon) continue;
     const data = await load(r, now);
     const event = { at: now, ref: r.seq };
     if (data.bars) {
       // Không ghi giá thoát, đường giá, R hay loại chạm vào sổ trước T1.
       const outcome = replay(r, data.bars);
-      batch.push({ ...event, type: 'SCORED', commitment: digest({ bars: data.bars, outcome }) });
+      if (outcome.exclude) batch.push({ ...event, type: 'EXCLUDE', reason: outcome.exclude });
+      else batch.push({ ...event, type: 'SCORED', commitment: digest({ bars: data.bars, outcome }) });
     } else {
       const final = data.missing && now >= book.m.t1 && now >= r.tsVao + SPEC.maxEntryLagMs + horizon;
       batch.push({ ...event, type: final ? 'EXCLUDE' : 'RETRY', reason: data.missing ?? data.retry });
@@ -250,11 +268,13 @@ async function score(book, now, s) {
   book.append(batch);
 }
 
-function replay(r, bars) {
-  const { giaVao: entry, sl, tp, seq, tsVao } = r;
-  const risk = sl - entry;
-  const gross = exit => (entry - exit) / risk;
-  const cost = exit => (entry + exit) * SPEC.costBpsPerSide / 10000 / risk;
+function replay({ sl, tp, seq, tsVao }, bars) {
+  // windowOf đã bỏ nến cùng phút. Kiểm tra trước khi chia cho risk hoặc xét chạm.
+  const entryReplay = bars[0][1];
+  if (!(tp < entryReplay && entryReplay < sl)) return { exclude: 'khong_hop_le' };
+  const risk = sl - entryReplay;
+  const gross = exit => (entryReplay - exit) / risk;
+  const cost = exit => (entryReplay + exit) * SPEC.costBpsPerSide / 10000 / risk;
   const close = bars.at(-1)[4];
   let exit = close, touch = 'chuaCham';
   for (const [i, [, open, high, low]] of bars.entries()) {
@@ -353,7 +373,7 @@ async function report(book, now, s) {
     const { bars } = await load(r, now);
     check(bars, 'SOURCE_UNAVAILABLE');
     const outcome = replay(r, bars);
-    check(digest({ bars, outcome }) === s.ready.get(ref), 'SOURCE_CHANGED');
+    check(!outcome.exclude && digest({ bars, outcome }) === s.ready.get(ref), 'SOURCE_CHANGED');
     rows.push(outcome);
   }
   const result = {
@@ -365,6 +385,50 @@ async function report(book, now, s) {
   // Ghi quyết định trước khi in. Các lần report sau chỉ đọc lại cùng kết quả.
   book.append([{ type: 'SEAL', at: now, report: result }]);
   return result;
+}
+
+// Đường có anchor dùng cùng ingest/score/status/report. Mọi ghi phải đi qua
+// commit, kể cả SEAL. Không cho CLI standalone ghi vòng qua anchor.
+async function runWired(cmd, wire) {
+  const now = Date.now();
+  const book = openBook(wire.dir, cmd === 'init', now, wire);
+  const seen = new Set(), retry = new Map();
+  for (const e of book.events) {
+    if (e.receipt) {
+      check(!seen.has(e.receipt.id));
+      seen.add(e.receipt.id);
+    }
+    if (e.type === 'RETRY') retry.set(e.ref, e.at);
+  }
+  const s = state(book);
+  if (cmd === 'report') {
+    check(!wire.binding.shadow && now >= book.m.t1, 'BLIND');
+    check(s.sealed || !wire.read(seen, true).length, 'PENDING_INGEST');
+    return report(book, now, s);
+  }
+  if (cmd === 'once' && !s.sealed) {
+    const items = wire.read(seen);
+    if (items.length) {
+      const at = Date.now();
+      check(at >= now && items.every(x => x.receipt.capturedAt <= at), 'CLOCK_ROLLBACK');
+      ingest(book, at, s, items.map(x => x.signal), items.map(x => x.receipt));
+    }
+    // Chỉ một yêu cầu mỗi vòng. Coin lỗi không chặn lần nhận kế tiếp.
+    const at = Date.now();
+    check(at >= book.events.at(-1).at, 'CLOCK_ROLLBACK');
+    s.pending = s.pending.filter(r => !retry.has(r.seq) || at - retry.get(r.seq) >= wire.binding.retryMs);
+    await score(book, at, s, 1);
+  }
+  const result = status(book, Date.now());
+  let missed = 0, maxQueueMs = 0;
+  for (const e of book.events) {
+    if (!e.receipt) continue;
+    seen.add(e.receipt.id);
+    if (e.missed) missed++;
+    maxQueueMs = Math.max(maxQueueMs, e.at - e.receipt.capturedAt);
+  }
+  return { ...result, cohortId: wire.binding.cohortId, shadow: wire.binding.shadow,
+    missed, cursorCount: seen.size, maxQueueMs, queued: s.sealed ? 0 : wire.read(seen).length };
 }
 
 async function main(args) {
@@ -403,6 +467,5 @@ if (require.main === module) {
     process.exitCode = 1;
   });
 } else {
-  // Hàm thuần cho fixture. Không xuất hàm đọc sổ, đổi thời gian hay mở khóa.
-  module.exports = { clusterCI, decide, evaluate, replay, windowOf };
+  module.exports = { clusterCI, decide, evaluate, replay, windowOf, runWired };
 }
