@@ -1,36 +1,79 @@
 # AGENTS.md — Trade.2026
 
-> Luật gốc (sửa qua PR). Xem thêm: `ARCHITECTURE.md`, `skills/trade-2026-project/`, `docs/TRAPS.md`. Cấm lộ domain web.
+> Nguồn sự thật của repo; sửa qua PR, **cấm tự merge `main` khi chưa anh duyệt**.
+> Phân cấp khi lệch: code `main`/`data` live > file này > `docs/TRAPS.md`/`ARCHITECTURE.md` > trí nhớ Muse.
+> **Cấm lộ domain web chưa công khai** và secret ra ngoài (chat nhóm, newsletter, agent sandbox).
 
-Actions quét 15' và ghi Supabase, Telegram 5' (`station-sender.yml`). `station-247.yml` xét đẩy khi HEAD `data` đã ≥1h; `push-247.js` xét ≥1h từ lần Muse đẩy thành công. Lịch main 4×/ngày (Muse 6h; Linode xét tuổi `generatedAt`, mặc định 7h, thiếu mốc vẫn thử). Vercel chỉ tự deploy từ main (`vercel.json`). Lệnh thật (ngoài code): margin $10, cross x15 (~$150); **1R = |entry − SL ban đầu| × qty**; `riskUsdt` có thể lệch sau cap notional.
+## Hệ thống và trạm
 
-## Điểm nối
+- Web tín hiệu crypto + trạm 24/7 sinh tín hiệu/journal/flow, relay Telegram/WhatsApp.
+- Bốn workflow trạm `station-247.yml`, `station-sender.yml`, `station-snapshot.yml`, `station-bridge.yml`
+  đều đang `disabled_manually` (tắt tay qua UI, code vẫn còn schedule) — **không tự bật lại**.
+  Chỉ `station-skill-5m.yml` chạy lịch; `update-calendar.yml` chạy dispatch. Trạm live là Linode systemd +
+  cron mirror máy Muse; unit systemd/crontab nằm ngoài repo. `ARCHITECTURE.md` mô tả cũ cần cập nhật riêng.
+- Vercel chỉ deploy `main`; nhánh `data` không deploy, dữ liệu đọc qua raw/API.
+- Lệnh thật của anh (ngoài code): Binance Futures margin $10 cross x15 (~$150);
+  **1R = |entry − SL ban đầu| × qty**, không lấy $10 làm 1R.
+- Split-brain đã biết: journal Linode/mirror có thể lệch; chưa chốt single-writer, không tự hợp nhất.
 
-- `app.js` `PRICE_HUB` — giá live (3 WS `exchanges.js` + `datahub-bridge.js` sau `app.js`).
-- `index.html` — `build-dist.js` đọc 30 script, giữ nguyên HTML. Cache `/assets/*` 1h: khi tăng `APP_VERSION`, sửa `config.js`, 30 script `?v=`, title/sidebar, `harness_v2.js`, `test-phase4.js`; 2 CSS có version riêng.
-- `collector-247.js` — VM 9 file + `bot.js` + `liq-feed.js`, thiếu `calendar.js`; top-30 USDT spot ∪ 7 dự phòng. Trạm gọi `phanTichCoin(…, { ghiJournal: false })` nên engine KHÔNG ghi journal; collector gọi hook `sauTinHieu` khi verdict LONG/SHORT (không phụ thuộc bản ghi) rồi mới `ghiNhan` + `luuStore()/writeSignals`. Actions chấm với feed chạy, 0 sự kiện, điểm flow 0.
-- `paperbot-store-lock.js` — khóa `data/.paperbot-store.lock` (`wx`, stale >10') cho store cùng FS của collector/watcher. Collector nhả trước khi ghi payload; `bridge-browser.js` chưa khóa.
-- Web mặc định `WATCHLIST_CORE` 6, `WATCHLIST_PHU` 9 cho dropdown; WS theo `SETTINGS.watchlist`, DataHub lấy tối đa 8, `flow-collector.js` có danh sách riêng. Journal chấm 15' từ nến entry 1m; ghi thật dedup 6h coin+hướng kể cả bản ghi giấy, ghi giấy tối đa 1/ngày VN.
-- `supabase-writer.js` / `api/{proxy,ai-proxy}.js` — PostgREST trạm; proxy CORS/AI Vercel. `station-bridge.yml` → `bridge-supabase.js` → `signals`: tín hiệu từ browser có thể tới relay ngoài hook bot của collector.
-- Telegram: `telegram-sender.js` gọi relay Flask của `bot-tele-2026`; `SIGNAL_KEY` phải khớp Vercel của relay. Cấm `deleteWebhook` và tín hiệu mới qua WhatsApp.
+## Dữ liệu
 
-## Bất biến — hỏi user trước
+- Journal store `.journal-247-store.json` ưu tiên, `data/journal-247.json` fallback.
+  Journal trên `main` là bản xuất rút gọn; bản đầy đủ ở nhánh `data`/store — audit đọc ở đó, entry dùng `giaVao`.
+- Nhánh `data` chỉ dữ liệu máy sinh: **cấm merge hai chiều `data` ↔ `main`**, ngoại lệ duy nhất
+  `economic_calendar`; không sửa tay dữ liệu trên `data`.
+- **Cấm tự xóa/dọn kho.** Kho đầy: dừng ghi + báo anh ≤1 lần/ngày. Archive chỉ gỡ local sau khi bản sao verify khớp.
 
-- Cấm đổi ngưỡng/điểm/verdict/journal nhánh chính (`exception/` sổ riêng; `tools/present-only-policy.js`, PR #29).
-- **Cấm tự xóa dọn kho.** Flow trạm 50 MiB, store journal 1 MiB, bridge 1000. Actions nạp tối đa 300 bản ghi: nếu đủ 300 hợp lệ thì journal từ chối bản ghi mới; payload chỉ xuất 120. Báo đầy ≤1/ngày là yêu cầu vận hành. Bot paper tự cắt history/logs/equityCurve.
-- `message_id` ≠ tới máy user; cấm thắng/thua qua WhatsApp (trừ kiểm chứng 04/12).
-- Secret hệ thống qua Secure Vault; cấm đưa vào chat, source hoặc `localStorage`. Key AI và PAT cầu nối do user nhập được lưu trong trình duyệt của họ.
+## Điểm nối code
 
-## Bot Trade (paper, 08/12)
+- `index.html` nạp `assets/dist/*.js?v=<APP_VERSION>`. Sửa `assets/js/*.js` xong **phải**
+  `node tools/build-dist.js` trước push, tăng version đồng bộ config/`?v=`/title/test.
+  **Cấm sửa tay `assets/dist/*`**; build dùng terser, không SWC — kiểm deploy bằng hash dòng 1 của dist.
+- `tools/collector-247.js` chấm top-30 coin/15'; engine không tự ghi journal, collector gọi hook rồi mới ghi store.
+  `tools/paperbot-store-lock.js` khóa store chung; thấy khóa thì bỏ lượt, không ghi đè.
+- Telegram watcher poll journal; **tuyệt đối cấm `deleteWebhook`**. WhatsApp wamid chỉ chứng minh Meta nhận,
+  không chứng minh tin tới máy anh; không gửi thắng/thua qua WhatsApp (trừ kiểm chứng anh chốt riêng).
 
-- Chỉ lệnh **ẢO**. Watcher 1' bỏ lượt khi khóa/0 vị thế; có vị thế thì ghi local trước, đẩy `data/paper-bot.json` khi đóng hoặc đổi trường trong `TRUONG_CFG`. Lỗi push: chưa có hạn chót đồng bộ web.
-- `station-run.js` giữ heartbeat `paper-bot` riêng với Muse. Vị thế watcher đã đóng có thể xuất hiện lại từ state Actions. Lỗi đọc heartbeat còn có thể khiến Actions khởi tạo lại vốn/vị thế rồi ghi đè heartbeat cũ.
-- `bridge.js` upsert `paperbot_config` id=1 qua `TRAM_SUPABASE` (bỏ PAT; SQL cấp SELECT/INSERT/UPDATE). Web đọc trạng thái từ `paper-bot.json` và lấy config ở đó khi đọc Supabase lỗi/trống. `paperbot-station.js` dùng chung cho collector/watcher: env Supabase → `paperbot-config.json` nhánh data → config đã lưu, lần đầu dùng mặc định trạm; `hopNhatConfig` kẹp giá trị mới. Nhãn nguồn có thể báo file dù cả hai nguồn lỗi.
-- Phiếu: `giaDat` kế hoạch, `entry` khớp, `san+lev+mode, tp, sl`. Lệnh mở: `giaLive` dùng giá trong shim, thiếu giá lấy `entry`; lịch sử: `giaLive=entry`, giá đóng là `giaThoat`. Cắt ròng +$5/−$2 mặc định trạm (tab 0/0, 0=tắt); phiếu giữ ngưỡng lúc mở, tick dùng config hiện tại.
+## Bất biến — hỏi anh trước
 
-## DoD
+- Không tự đổi ngưỡng/điểm/verdict/journal nhánh chính; nhánh ngoại lệ `exception/` sổ riêng,
+  không sửa điểm/verdict/journal chính. Không tự đổi luật bot paper, cổng risk, horizon NN, watchlist/flow.
+- Quyết định anh chốt có chủ ý đứng nguyên tới khi anh mở lại; đề xuất đảo ngược nêu rõ xung đột.
+- Secret qua Secure Vault; cấm key/token/mật khẩu trong chat/source/log/báo cáo; không lưu token `localStorage`
+  (ngoại lệ khóa cầu nối trình duyệt máy tin cậy đã merge). Phân biệt: Supabase publishable/anon key là khóa
+  công khai theo thiết kế, không phải secret — nhưng service-role/secret key thì cấm lộ tuyệt đối.
 
-1. Bằng chứng trước khi sửa. Luồng: ML AI code → Muse kiểm → Antigravity soi + build.
-2. Sửa script web → `node tools/build-dist.js`; `--check` chỉ đối chiếu dấu SHA nguồn cho script trong index. `assets/js/liq-feed.js` nạp trực tiếp trên trạm.
-3. Muse dùng `gh_push.py` (`PYTHONPATH=/opt/hatch/workflow-skills/custom-connector-setup/bin`); watcher nhận `GH_PUSH`, `push-247.js` dùng đường dẫn cố định dưới `~/workspace/skills/github-push/bin/`. ML AI giao patch/ZIP; cấm tự push/merge `main`.
-4. Nghiệm thu GitHub API: lấy SHA của main, đọc src/dist tại cùng SHA, đối chiếu SHA nguồn ở dòng 1 và nội dung dist với bản build. Kiểm trạng thái deploy của SHA trước khi báo số + commit; không dùng raw để nghiệm thu.
+## Bot paper (chỉ lệnh ảo)
+
+- Đánh theo tín hiệu trạm, cùng nguồn Telegram, 24/24. Ngưỡng anh chốt: **chốt lời +$5 / cắt lỗ −$2**,
+  cắt theo P&L giá **gross trước phí** (phí tính sau khi đóng).
+- Snapshot tham chiếu 18/12/2026 (đọc live `data/paper-bot.json` nhánh `data` khi cần số hiện tại):
+  11 lệnh đóng 0W/11L, −$471,67 — ngưỡng $5/$2 không tương thích cỡ lệnh risk 3%, phí khứ hồi vượt chốt lời.
+  **Chờ anh chốt** thiết kế lại ngưỡng hoặc dừng bot; không tự đổi $5/$2, không báo lặp từng lệnh lỗ.
+
+## Đo edge Wave 0/1/2 — chưa kết luận edge
+
+- Script đo: `tools/audit-journal-wave0.js`, `tools/horizon-wave1.js`, `tools/robustness-wave2.js`
+  (không trùng `tools/news-run-wave2.js` của News Fusion). Chỉ đọc, Node 0-dependency, cache masterdata.
+- Wave 0: expectancy −0,3R, gross TB −0,092R/net −0,301R. Wave 1: mark gross âm mọi horizon 15–240m;
+  bucket 85–100 net 240m +0,099R. Wave 2: ô ≥85/240m/SHORT n=34 net +0,479R nhưng
+  **exploratory/post-hoc**, CI chứa 0. (Số đo 17/12/2026.)
+- Wave 3 là **kế hoạch chờ anh duyệt**: forward paper 8–12 tuần/~100 vòng; chỉ xét live khi net dương
+  cả khi chi phí ×1,5.
+
+## Relay và Definition of Done
+
+1. Muse soạn brief từ code/log thật → ML AI soi spec (chỉ giao diff, không tự push)
+   → GPT/Codex workspace Astra code trả diff → Muse kiểm chứng clone sạch (`git apply --check`, test thật,
+   không tin số agent tự báo) → Antigravity soi cuối khi anh chốt (web là remote desktop: đúng tài khoản + project repo).
+2. Muse push nhánh kèm link merge; anh merge web UI hoặc Muse merge khi anh nói rõ. Không xóa nhánh nếu chưa bảo.
+3. DoD: (1) bằng chứng thật trước sửa; (2) sửa đúng plan + chạy test liên quan, "chưa chạy" nói chưa chạy;
+   (3) `git status` sạch, push kèm commit, báo số + commit; (4) nghiệm thu GitHub API SHA tại đúng commit,
+   không tin dashboard/raw; (5) sau merge kiểm Vercel READY + web online (version, chart/SMC live, hash dist)
+   rồi mới báo xong.
+4. Diff nhận về: count gồm context, mỗi hunk ≥1 dòng context mỗi đầu, en dash U+2013 cho khóa bucket.
+5. Vận hành: push `gh_push.py` kèm PYTHONPATH connector; Binance public `data-api.binance.vision`;
+   watermark chỉ tiến trên nến đã đóng; cron trạm dash dùng `./.env`; tail `.jsonl` bằng `tail -1`;
+   việc tần suất cao dùng hook/script deterministic, không lịch agent.
+6. Chờ anh chốt (không tự xử lý, không nhắc lại khi chưa có fact mới): ID lộ cần xoay, branch protection,
+   PAT Settings, auth ai-proxy, CSP enforcing, watchlist hiển thị, NN horizon, split-brain, cổng risk 14/28bps.
