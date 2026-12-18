@@ -2,7 +2,7 @@
 // Node >= 18. Dùng một thư mục riêng (mới hoặc rỗng) cho một cohort.
 // node tools/forward-wave3.js init|ingest|score|status|report --dir DIR
 // ingest nhận một object hoặc mảng JSON từ stdin, trước trần lưu trữ của trạm.
-// Ví dụ trường: {coin,side:"short",tsVao,diem,giaVao,sl,tp,loai:"that"}.
+// Ví dụ trường: {coin,side:"short",tsVao,diem,giaVaoKeHoach,sl,tp,loai:"that"}.
 // score lưu cam kết cửa sổ nến. report đối chiếu lại sau T1 rồi chốt một lần.
 // Lưu riêng hash manifest và các checkpoint trả về để phát hiện rollback cả thư mục.
 const fs = require('node:fs');
@@ -16,11 +16,13 @@ const SPEC = Object.freeze({
   weeks: 40, halfWeeks: 20, expectedN: 132, minN: 100, minDays: 50,
   clock: 'Date.now UTC ms; [t0,mid), [mid,t1); tsVao for day and half; no early stop',
   source: 'stdin JSON object or array; loai absent/that; side short/SHORT; verdict absent/SHORT; coin A-Z0-9',
-  fields: 'tsVao integer UTC ms; diem finite [0,100]; numeric giaVao/sl/tp; no outcome fields consumed',
+  fields: 'tsVao integer UTC ms; diem finite [0,100]; numeric giaVaoKeHoach/sl/tp; legacy giaVao is plan only',
   intake: 't0 <= tsVao <= receipt < t1 and receipt before first subsequent 1m candle closes',
   dedup: 'first valid real SHORT per coin in receipt order, before score threshold; no history before t0',
   cooldownHours: 6, side: 'short', minScore: 85, maxScore: 100,
-  prices: '0 < tp < giaVao < sl; supplied giaVao only; 1R = sl - giaVao',
+  plan: 'ingest checks 0 < tp < giaVaoKeHoach < sl; keep plan for audit only',
+  entryReplay: 'bars[0].open = bars[0][1] at first closed 1m openTime > tsVao; 1R = sl - entryReplay',
+  invalidEntry: 'SHORT requires tp < entryReplay < sl; otherwise EXCLUDE khong_hop_le before MARK and FT',
   endpoint: 'https://data-api.binance.vision/api/v3/klines',
   pairSuffix: 'USDT', interval: '1m', limit: 241, timeoutMs: 10000,
   horizonMinutes: 240, maxEntryLagMs: 120000,
@@ -28,7 +30,7 @@ const SPEC = Object.freeze({
   missing: 'retry on next score; exclude absent symbol/entry/gap only at or after both T1 and latest maturity',
   recovery: 'transport, malformed payload or changed commitment block finalization; no manual skips',
   primary: 'MARK last close; equal weight per completed signal; gate n/days count completed MARK only',
-  returns: 'gross=(giaVao-exit)/risk; cost=(giaVao+exit)*7/10000/risk; stress changes cost only',
+  returns: 'gross=(entryReplay-exit)/risk; cost=(entryReplay+exit)*7/10000/risk; stress changes cost only',
   firstTouch: 'include entry; open > sl after entry takes priority; dual touch excludes FT only; else tp/sl/last close',
   costBpsPerSide: 7, stress: 1.5, pfMin: 1.2, dropTop: 3,
   pf: 'sum positive net / abs(sum negative net); positive only = +Infinity; all zero = undefined',
@@ -174,7 +176,9 @@ function status(book, now) {
 function candidate(r, now, m, last) {
   const reject = (reason, reserve) => ({ type: 'REJECT', at: now, reason, sourceHash: digest(r), reserve });
   if (!r || typeof r !== 'object' || Array.isArray(r)) return reject('BAD_RECORD');
-  const { coin, tsVao, diem, giaVao, sl, tp } = r;
+  const { coin, tsVao, diem, sl, tp } = r;
+  // Chuẩn hóa tên cũ của stdin ngay tại biên. Sổ chỉ lưu giá kế hoạch.
+  const giaVaoKeHoach = Object.hasOwn(r, 'giaVaoKeHoach') ? r.giaVaoKeHoach : r.giaVao;
   if (r.loai !== undefined && r.loai !== 'that') return reject('NOT_REAL');
   if (!['short', 'SHORT'].includes(r.side) || (r.verdict !== undefined && r.verdict !== 'SHORT'))
     return reject('NOT_SHORT');
@@ -182,13 +186,14 @@ function candidate(r, now, m, last) {
   if (!Number.isSafeInteger(tsVao) || tsVao < m.t0 || tsVao >= m.t1 || tsVao > now || now >= m.t1)
     return reject('OUTSIDE_WINDOW');
   if (now >= firstMinute(tsVao) + MINUTE) return reject('LATE');
-  if (![giaVao, sl, tp].every(positive) || !(tp < giaVao && giaVao < sl)) return reject('BAD_BRACKET');
+  if (![giaVaoKeHoach, sl, tp].every(positive) || !(tp < giaVaoKeHoach && giaVaoKeHoach < sl))
+    return reject('BAD_BRACKET');
   if (!Number.isFinite(diem) || diem < 0 || diem > SPEC.maxScore) return reject('BAD_SCORE');
   if (last.has(coin) && tsVao - last.get(coin) < SPEC.cooldownHours * 60 * MINUTE)
     return reject('DUPLICATE_6H');
   last.set(coin, tsVao);
   if (diem < SPEC.minScore) return reject('BELOW_85', { coin, tsVao });
-  return { type: 'ACCEPT', at: now, signal: { coin, tsVao, diem, giaVao, sl, tp, side: SPEC.side } };
+  return { type: 'ACCEPT', at: now, signal: { coin, tsVao, diem, giaVaoKeHoach, sl, tp, side: SPEC.side } };
 }
 
 function ingest(book, now, s, input, receipts) {
@@ -252,7 +257,8 @@ async function score(book, now, s, limit = Infinity) {
     if (data.bars) {
       // Không ghi giá thoát, đường giá, R hay loại chạm vào sổ trước T1.
       const outcome = replay(r, data.bars);
-      batch.push({ ...event, type: 'SCORED', commitment: digest({ bars: data.bars, outcome }) });
+      if (outcome.exclude) batch.push({ ...event, type: 'EXCLUDE', reason: outcome.exclude });
+      else batch.push({ ...event, type: 'SCORED', commitment: digest({ bars: data.bars, outcome }) });
     } else {
       const final = data.missing && now >= book.m.t1 && now >= r.tsVao + SPEC.maxEntryLagMs + horizon;
       batch.push({ ...event, type: final ? 'EXCLUDE' : 'RETRY', reason: data.missing ?? data.retry });
@@ -262,11 +268,13 @@ async function score(book, now, s, limit = Infinity) {
   book.append(batch);
 }
 
-function replay(r, bars) {
-  const { giaVao: entry, sl, tp, seq, tsVao } = r;
-  const risk = sl - entry;
-  const gross = exit => (entry - exit) / risk;
-  const cost = exit => (entry + exit) * SPEC.costBpsPerSide / 10000 / risk;
+function replay({ sl, tp, seq, tsVao }, bars) {
+  // windowOf đã bỏ nến cùng phút. Kiểm tra trước khi chia cho risk hoặc xét chạm.
+  const entryReplay = bars[0][1];
+  if (!(tp < entryReplay && entryReplay < sl)) return { exclude: 'khong_hop_le' };
+  const risk = sl - entryReplay;
+  const gross = exit => (entryReplay - exit) / risk;
+  const cost = exit => (entryReplay + exit) * SPEC.costBpsPerSide / 10000 / risk;
   const close = bars.at(-1)[4];
   let exit = close, touch = 'chuaCham';
   for (const [i, [, open, high, low]] of bars.entries()) {
@@ -365,7 +373,7 @@ async function report(book, now, s) {
     const { bars } = await load(r, now);
     check(bars, 'SOURCE_UNAVAILABLE');
     const outcome = replay(r, bars);
-    check(digest({ bars, outcome }) === s.ready.get(ref), 'SOURCE_CHANGED');
+    check(!outcome.exclude && digest({ bars, outcome }) === s.ready.get(ref), 'SOURCE_CHANGED');
     rows.push(outcome);
   }
   const result = {

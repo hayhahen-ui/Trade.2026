@@ -12,7 +12,7 @@ const M = 60000, D = 86400000, T = Date.UTC(2026, 11, 18);
 const MID = T + 140 * D, END = T + 280 * D;
 const sha = data => createHash('sha256').update(data).digest('hex');
 const signal = (tsVao = T, extra) => ({
-  tsVao, coin: 'BTC', side: 'short', loai: 'that', diem: 85, giaVao: 100, sl: 101, tp: 98, ...extra,
+  tsVao, coin: 'BTC', side: 'short', loai: 'that', diem: 85, giaVaoKeHoach: 100, sl: 101, tp: 98, ...extra,
 });
 const near = (a, b) => assert.ok(Number.isFinite(a) && Math.abs(a - b) < 1e-12, a + ' vs ' + b);
 
@@ -32,6 +32,12 @@ function fixtureMain() {
     const raw = Array.from({ length: 241 }, (_, i) =>
       [start + i * 60000, '100', '100', '98.5', '99', '1', 0, '0', 1, '0', '0', '0']);
     raw[0][2] = '150'; // nến cùng phút bị bỏ
+    if (kind === 'brackets' || kind === 'entryChanged') {
+      raw[0][1] = '102'; // nếu chọn nhầm nến tại tsVao thì tất cả đều invalid
+      const opens = { BELOWUSDT: 97, ATTPUSDT: 98, FLATUSDT: 99, ATSLUSDT: 101, ABOVEUSDT: 102 };
+      const open = kind === 'entryChanged' ? 98 : opens[u.searchParams.get('symbol')] ?? 100;
+      raw[1].splice(1, 3, String(open), String(Math.max(100, open)), String(Math.min(98.5, open)));
+    }
     if (kind === 'hole') raw.splice(137, 1);
     if (kind === 'bad') raw[9][4] = null;
     if (kind === 'changed') raw[42][3] = '98.4'; // cùng MARK và FT nhưng nến đã đổi
@@ -99,6 +105,8 @@ test('init khóa bản đặc tả, hash byte, lịch và thư mục riêng', t 
     s.costBpsPerSide, s.stress, s.pfMin, s.dropTop, s.seed, s.rounds, s.cooldownHours],
   [40, 20, 100, 50, 'short', 85, 240, 7, 1.5, 1.2, 3, 20261217, 10000, 6]);
   assert.equal(s.gates.length, 6);
+  assert.match(s.entryReplay, /bars\[0\]\.open = bars\[0\]\[1\].*openTime > tsVao/);
+  assert.match(s.invalidEntry, /tp < entryReplay < sl.*EXCLUDE khong_hop_le/);
   assert.equal(f.lines()[0].prev, sha(raw));
   f.run('init', T + 1, undefined, 'offline', 'DIR_NOT_EMPTY');
   f.run('report', T, undefined, 'offline', 'ARGS', ['--now', String(END)]);
@@ -113,7 +121,7 @@ test('ingest ghi lý do từng bản ghi, chống trùng 6 giờ trước khi l�
   const f = fixture(t);
   const initial = f.read('ledger.jsonl');
   const rows = [null, { loai: 'giay' }, { side: 'long' }, { verdict: 'PREPARE' },
-    { coin: 'bad/coin' }, { tsVao: T - 1 }, { tsVao: T + 1 }, { giaVao: 101 }, { tp: 100 },
+    { coin: 'bad/coin' }, { tsVao: T - 1 }, { tsVao: T + 1 }, { giaVaoKeHoach: 101 }, { tp: 100 },
     { diem: '85' }, { diem: 101 }, { diem: 84.999 }, {}, { side: 'SHORT', coin: 'ETH' }];
   const x = f.run('ingest', T, rows.map(r => r && signal(T, r)));
   assert.deepEqual([x.accepted, x.rejected], [1, 13]);
@@ -143,7 +151,7 @@ test('sổ giữ hơn 300 tín hiệu, không phụ thuộc journal', t => {
 
 test('blind từ ingest đến score, status, lỗi và report trước T1', t => {
   const f = fixture(t);
-  f.run('ingest', T, signal(T, { ketQua: { netR: 42 }, comment: 'SENSITIVE', giaVaoKeHoach: 999 }));
+  f.run('ingest', T, signal(T, { ketQua: { netR: 42 }, comment: 'SENSITIVE', giaVao: 999, entryReplay: 999 }));
   assert.equal(f.run('score', T + 241 * M - 1).pending, 1);
   const scored = f.run('score', T + 241 * M, undefined, 'dual');
   assert.deepEqual([scored.scored, scored.pending], [1, 0]);
@@ -154,7 +162,8 @@ test('blind từ ingest đến score, status, lỗi và report trước T1', t =
   assert.equal(f.read('ledger.jsonl'), ledger);
   assert.deepEqual(fs.readdirSync(f.dir).sort(), ['head.json', 'ledger.jsonl', 'manifest.json']);
   assert.deepEqual(fs.readdirSync(f.root).sort(), ['forward-wave3.js', 'run', 'test-forward-wave3.js']);
-  assert.doesNotMatch(ledger + f.read('head.json'), /ketQua|netR|stress|netTB|winRate|pfNet|ci95|moHo|touch|SENSITIVE|giaVaoKeHoach/i);
+  assert.doesNotMatch(ledger + f.read('head.json'), /ketQua|netR|stress|netTB|winRate|pfNet|ci95|moHo|touch|SENSITIVE|"giaVao"|entryReplay/i);
+  assert.equal(f.events()[1].signal.giaVaoKeHoach, 100);
   assert.deepEqual(Object.keys(f.events().at(-1)).sort(), ['at', 'commitment', 'ref', 'type']);
   assert.match(f.events().at(-1).commitment, /^[a-f0-9]{64}$/);
   const r = f.run('report', END, undefined, 'dual');
@@ -262,15 +271,16 @@ test('240 phút liên tục đã đóng, đầu vào phải đúng mốc và OHL
   }
 });
 
-test('MARK dùng giaVao, FT gồm nến đầu, giữ lần chạm đầu và ưu tiên gap SL', () => {
-  const bar = [T + M, 99.5, 100, 98.5, 99];
-  const outcome = (...prefix) => replay(signal(), prefix.concat(Array(240 - prefix.length).fill(bar)));
+test('MARK dùng open, FT gồm nến đầu, giữ lần chạm đầu và ưu tiên gap SL', () => {
+  const bar = [T + M, 100, 100, 98.5, 99];
+  const plan = signal(T, { giaVaoKeHoach: 100.5 });
+  const outcome = (...prefix) => replay(plan, prefix.concat(Array(240 - prefix.length).fill(bar)));
   const none = outcome();
   assert.equal(none.touch, 'chuaCham');
   near(none.net, 0.8607);
   near(none.stress, 0.79105);
   near(none.ft, 0.8607);
-  const tp = [T + M, 100, 100, 98, 99], sl = [T + M, 102, 102, 99, 100];
+  const tp = [T + M, 100, 100, 98, 99], sl = [T + M, 100, 102, 99, 100];
   const take = outcome(tp, sl);
   assert.equal(take.touch, 'tp');
   near(take.ft, 1.8614);
@@ -283,6 +293,57 @@ test('MARK dùng giaVao, FT gồm nến đầu, giữ lần chạm đầu và ư
   near(gap.ft, -2.1414);
   const dual = outcome(bar, [T + 2 * M, 101, 103, 97, 98]);
   assert.deepEqual([dual.touch, dual.ft, dual.net], ['moHoCungNen', null, none.net]);
+});
+
+test('một đường giá cố định cho cùng kết quả dù kế hoạch sát TP hay sát SL', () => {
+  const bars = Array.from({ length: 240 }, (_, i) => [T + (i + 1) * M, 99.5, 100, i ? 98.5 : 98, 99]);
+  const results = [98.001, 100.5, 100.999].map(p =>
+    replay(Object.freeze(signal(T, { giaVaoKeHoach: p, giaVao: p, entryReplay: p })), bars));
+  assert.deepEqual(results[0], results[1]);
+  assert.deepEqual(results[1], results[2]);
+  // Open 99,5, risk 1,5, close 99, TP 98. Phí lần lượt 0,13895 và 0,13825 đơn vị giá.
+  near(results[0].net, 0.2407);
+  near(results[0].stress, 0.19438333333333333);
+  near(results[0].ft, 0.9078333333333334);
+  assert.equal(results[0].touch, 'tp');
+});
+
+test('open ngoài hoặc bằng biên bị loại trước xét TP, SL và trước phép chia risk', () => {
+  for (const open of [97, 98, 101, 102]) {
+    const bar = [T + M, open, Math.max(100, open), Math.min(99, open), 99];
+    const result = replay(signal(T, { giaVaoKeHoach: 100.5 }), Array(240).fill(bar));
+    assert.deepEqual(result, { exclude: 'khong_hop_le' });
+  }
+});
+
+test('score ghi EXCLUDE vĩnh viễn, report chỉ dùng hai mẫu hợp lệ cho MARK, FT, PF, CI và gate', t => {
+  const f = fixture(t);
+  const legacy = signal(T, { giaVao: 100.5 });
+  delete legacy.giaVaoKeHoach;
+  f.run('ingest', T, legacy);
+  assert.equal(f.events()[1].signal.giaVaoKeHoach, 100.5);
+  assert.ok(!Object.hasOwn(f.events()[1].signal, 'giaVao'));
+  f.run('ingest', T + D, ['BELOW', 'ATTP', 'ATSL', 'ABOVE'].map(coin => signal(T + D, { coin })));
+  f.run('ingest', MID, signal(MID, { coin: 'FLAT', giaVaoKeHoach: 98.001 }));
+  const s = f.run('score', MID + 241 * M, undefined, 'brackets');
+  assert.deepEqual([s.accepted, s.scored, s.excluded, s.pending], [6, 2, 4, 0]);
+  const exclusions = f.events().filter(e => e.type === 'EXCLUDE');
+  assert.deepEqual(exclusions, [2, 3, 4, 5].map(ref =>
+    ({ at: MID + 241 * M, ref, type: 'EXCLUDE', reason: 'khong_hop_le' })));
+  assert.deepEqual(f.run('score', END - 1), s);
+  f.run('report', END - 1, undefined, 'offline', 'BLIND');
+  f.run('report', END, undefined, 'entryChanged', 'SOURCE_CHANGED');
+  const r = f.run('report', END, undefined, 'brackets');
+  assert.deepEqual([r.n, r.daysUTC, r.nFirstTouch, r.excluded], [2, 2, 2, 4]);
+  near(r.firstHalf.netTB, 0.8607);
+  near(r.secondHalf.netTB, -0.0693);
+  near(r.netTB, 0.3957);
+  near(r.stressNetTB, 0.34355);
+  near(r.ftNetTB, 0.3957);
+  near(r.pfNet, 0.8607 / 0.0693);
+  near(r.ci95Net[0], -0.0693);
+  near(r.ci95Net[1], 0.8607);
+  assert.deepEqual([r.gates.ci95, r.gates.halves, r.verdict], [false, false, 'KHONG_DU_MAU']);
 });
 
 test('cluster UTC không tách cùng ngày, nửa đêm mở cụm mới', () => {
@@ -352,12 +413,15 @@ test('CLI đủ 100 lệnh trong 50 ngày, vẫn chờ đủ 40 tuần và chố
   const f = fixture(t);
   for (let i = 0; i < 50; i++) {
     const time = i < 25 ? T + i * D : MID + (i - 25) * D;
-    f.run('ingest', time, [signal(time), signal(time, { coin: 'ETH' })]);
+    const rows = [signal(time, { giaVaoKeHoach: 100.5 }), signal(time, { coin: 'ETH', giaVaoKeHoach: 98.001 })];
+    if (i === 0) rows.push(signal(time, { coin: 'ATTP' }), signal(time, { coin: 'ATSL' }));
+    f.run('ingest', time, rows);
   }
-  const s = f.run('score', END - 1, undefined, 'normal');
+  const s = f.run('score', END - 1, undefined, 'brackets');
+  assert.deepEqual([s.accepted, s.excluded], [102, 2]);
   assert.deepEqual([s.scored, s.daysUTC, s.phase], [100, 50, 'OPEN']);
   f.run('report', END - 1, undefined, 'offline', 'BLIND');
-  const r = f.run('report', END, undefined, 'normal');
+  const r = f.run('report', END, undefined, 'brackets');
   assert.deepEqual([r.n, r.daysUTC, r.firstHalf.n, r.secondHalf.n], [100, 50, 50, 50]);
   assert.equal(r.verdict, 'DAT');
   assert.deepEqual(r.gates, decide(edge).gates);

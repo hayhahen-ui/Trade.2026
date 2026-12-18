@@ -85,7 +85,7 @@ function binding(p, id) {
     json(id) === json(identity(p, id.cohortId, id.shadow)), 'NON_CANONICAL');
   const fileHash = name => sha(fs.readFileSync(join(__dirname, name)));
   return { ...id, periodMs: PERIOD, retryMs: 900000, cursor: 'receipt.id in ACCEPT/REJECT; late permanent',
-    intake: 'collector real verdict before journal; giaVao=plan.entry; tsVao=time; id or coin-side-time',
+    intake: 'before ghiNhan; giaVaoKeHoach=plan.entry for audit; tsVao=time; id or coin-side-time',
     wireSha256: fileHash('wire-wave3.js'), wireTestSha256: fileHash('test-wire-wave3.js'),
     collectorSha256: fileHash('collector-247.js') };
 }
@@ -94,7 +94,7 @@ function healthy(p) {
   for (const d of [p.spool, p.anchor]) check(!regular(join(d, 'STOP')), 'SPOOL_STOP');
 }
 
-// Cùng ánh xạ với JOURNAL.ghiNhan trước chấm. Engine chưa cấp id thì dùng
+// Chụp kế hoạch trước JOURNAL.ghiNhan. Engine chưa cấp id thì dùng
 // kq.time gốc, tuyệt đối không thay bằng đồng hồ khi replay hoặc poll.
 function capture(kq) {
   try {
@@ -113,7 +113,7 @@ function capture(kq) {
     const key = kq.id ?? [coin, side, tsVao].join('-');
     check(typeof key === 'string' && key.length, 'BAD_ID');
     const signal = { id: key, coin, side, loai: 'that', diem, tsVao,
-      giaVao: plan?.entry, sl: plan?.sl, tp: plan?.tp1 };
+      giaVaoKeHoach: plan?.entry, sl: plan?.sl, tp: plan?.tp1 };
     const file = join(p.spool, sha(key) + '.json');
     const event = { origin: id, capturedAt, signal };
     try { atomic(file, { event, hash: digest(event) }, true); }

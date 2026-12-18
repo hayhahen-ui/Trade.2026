@@ -58,12 +58,17 @@
 - Wave 0: expectancy −0,3R, gross TB −0,092R/net −0,301R. Wave 1: mark gross âm mọi horizon 15–240m;
   bucket 85–100 net 240m +0,099R. Wave 2: ô ≥85/240m/SHORT n=34 net +0,479R nhưng
   **exploratory/post-hoc**, CI chứa 0. (Số đo 17/12/2026.)
+- Công cụ Wave 3 gồm `tools/wire-wave3.js` (spool, worker, anchor) và `tools/forward-wave3.js`
+  (ledger, chấm và báo cáo). Kiểm thử bằng `tools/test-wire-wave3.js` và `tools/test-forward-wave3.js`.
 - Wave 3 v3, phương án C cố định 40 tuần, hai nửa lịch 20 tuần. Chỉ SHORT điểm ≥85,
   MARK 240 phút. Dưới 100 mẫu hoặc dưới 50 ngày UTC có tín hiệu hợp lệ → KHONG_DU_MAU.
   Sáu gate trên số thô gồm net trung bình phí ×1,5 >0, cận dưới CI95 bootstrap theo ngày UTC
   (10.000 vòng) >0, PF ≥1,2, net cả hai nửa >0, net bỏ top 3 ≥0, net first-touch ≥0.
-  Chỉ lấy spool ex-ante từ collector Linode sau ghi nhận real, trước chấm. Không bù từ mirror
-  hay journal. Theo dõi mù qua status, không xem kết quả trước T1, không dừng sớm.
+  Collector Linode chụp spool ngay khi có verdict thật, trước `JOURNAL.ghiNhan`. Giữ `plan.entry`
+  trong `giaVaoKeHoach` để đối chiếu. Replay dùng open nến 1m đầu có `openTime > tsVao`
+  (`bars[0][1]`). Nếu không thỏa `tp < entryReplay < sl` thì ghi `EXCLUDE` với lý do
+  `khong_hop_le`, loại khỏi mẫu và cả sáu gate. Không bù từ mirror hay journal.
+  Theo dõi mù qua status, không xem kết quả trước T1, không dừng sớm.
   Chạy shadow 24–48h với sổ và anchor riêng trước T0 thật. Không chuyển mẫu shadow sang kỳ thật,
   không tự động giao dịch tiền thật.
 

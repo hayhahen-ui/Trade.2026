@@ -13,7 +13,7 @@ const sha = s => createHash('sha256').update(s).digest('hex');
 const read = f => fs.readFileSync(f, 'utf8');
 const json = f => JSON.parse(read(f));
 const signal = (id = 'A', tsVao = T, extra = {}) => ({
-  id, tsVao, coin: 'BTC', side: 'short', diem: 85, loai: 'that', giaVao: 100, sl: 101, tp: 98,
+  id, tsVao, coin: 'BTC', side: 'short', diem: 85, loai: 'that', planEntry: 100, sl: 101, tp: 98,
   trangThai: 'dang_theo_doi', ketQua: null, nn: 'SENSITIVE', ...extra,
 });
 
@@ -41,8 +41,19 @@ function fixtureMain() {
       process.stdout.write('LOCKED\n');
       await new Promise(() => setInterval(() => {}, 1000));
     }
-    if (mode !== 'price' || !url.startsWith('https://data-api.binance.vision/api/v3/klines?')) process.exit(89);
+    if (!['price', 'entry'].includes(mode) || !url.startsWith('https://data-api.binance.vision/api/v3/klines?'))
+      process.exit(89);
     const ts = +new URL(url).searchParams.get('startTime');
+    if (mode === 'entry') {
+      const symbol = new URL(url).searchParams.get('symbol');
+      const open = { BTCUSDT: 100, ETHUSDT: 98, SOLUSDT: 101 }[symbol];
+      const raw = Array.from({ length: 241 }, (_, i) => [ts + i * 60000, '100', '100', '98.5', '99', '1']);
+      raw[0][1] = '98.1';
+      raw[0][3] = '98';
+      raw[1] = [ts + 60000, String(open), '101', '98', '99', '1'];
+      if (symbol === 'BTCUSDT') raw[1][2] = '100';
+      return { ok: true, json: async () => raw };
+    }
     const raw = Array.from({ length: 241 }, (_, i) => [ts + i * 60000, '100', '101', '97', '99', '1']);
     return { ok: true, json: async () => raw };
   };
@@ -57,7 +68,7 @@ function fixtureMain() {
     const rows = JSON.parse(fs.readFileSync(0, 'utf8'));
     for (const rec of rows) {
       const kq = rec ? { coin: rec.coin, id: rec.id, time: rec.tsVao, score: rec.diem,
-        verdict: rec.side.toUpperCase(), plan: { entry: rec.giaVao, sl: rec.sl, tp1: rec.tp },
+        verdict: rec.side.toUpperCase(), plan: { entry: rec.planEntry, sl: rec.sl, tp1: rec.tp },
         giaVaoKeHoach: rec.giaVaoKeHoach, ketQua: rec.ketQua, source: rec.source, nn: rec.nn
       } : { verdict: 'PREPARE' };
       const before = JSON.stringify(kq);
@@ -144,13 +155,13 @@ test('hook thật chụp đúng ex-ante, bỏ PREPARE, poll sau 15s, khóa kỳ 
   f.hook([null, signal('A', ts)], ts);
   const event = json(f.spoolFile('A')).event;
   assert.deepEqual(event.signal, { id: 'A', coin: 'BTC', side: 'short', loai: 'that',
-    diem: 85, tsVao: ts, giaVao: 100, sl: 101, tp: 98 });
+    diem: 85, tsVao: ts, giaVaoKeHoach: 100, sl: 101, tp: 98 });
   assert.equal(event.capturedAt, ts);
   assert.equal(f.run('status', ts).queued, 1);
   const r = f.run('once', ts + 15000);
   assert.deepEqual([r.queued, r.maxQueueMs], [0, 15000]);
   assert.deepEqual([r.shadow, r.accepted, r.missed, r.cursorCount], [true, 1, 0, 1]);
-  assert.equal(f.events()[1].signal.giaVao, 100);
+  assert.equal(f.events()[1].signal.giaVaoKeHoach, 100);
   assert.equal(f.events()[1].receipt.id, 'A');
   assert.equal(json(path.join(f.dir, 'manifest.json')).wiring.periodMs, 15000);
   f.run('report', END, '', 'BLIND');
@@ -174,7 +185,7 @@ test('mốc nghiêm ngặt, missed vĩnh viễn, replay/restart không nhân đ�
   fs.unlinkSync(f.spoolFile('B')); // kể cả khi file được phát lại sau mất spool
   f.hook([b], T + 8 * M);
   assert.equal(f.run('once', T + 8 * M).events, 3);
-  f.hook([signal('B', b.tsVao, { coin: 'ETH', giaVao: 100.5 })], T + 9 * M, 'ID_CONFLICT');
+  f.hook([signal('B', b.tsVao, { coin: 'ETH', planEntry: 100.5 })], T + 9 * M, 'ID_CONFLICT');
   f.run('once', T + 9 * M, '', 'SPOOL_STOP');
   assert.equal(read(f.ledger), old);
 });
@@ -345,6 +356,36 @@ test('cohort forward giả lập từ clock fixture, chặn sớm, seal cũng c�
   assert.deepEqual(f.run('report', END + 1), r);
 });
 
+test('spool giữ kế hoạch, worker dùng open, loại đúng hai biên và giữ nguyên anchor khi replay', t => {
+  const f = setup(t, false);
+  f.hook([signal('A', T, { planEntry: 100.5 }), signal('B', T, { coin: 'ETH', planEntry: 98.001 }),
+    signal('C', T, { coin: 'SOL' })]);
+  const files = ['A', 'B', 'C'].map(f.spoolFile), before = files.map(read);
+  assert.deepEqual(files.map(file => json(file).event.signal.giaVaoKeHoach), [100.5, 98.001, 100]);
+  assert.equal(f.run('once').accepted, 3);
+  const accepts = f.events().slice(1);
+  for (const [i, e] of accepts.entries()) {
+    assert.equal(e.signal.giaVaoKeHoach, json(files[i]).event.signal.giaVaoKeHoach);
+    assert.ok(!Object.hasOwn(e.signal, 'giaVao'));
+  }
+  const due = T + 241 * M;
+  for (let i = 0; i < 3; i++) f.run('once', due + i, 'entry');
+  const s = f.run('status', due + 3);
+  assert.deepEqual([s.scored, s.excluded, s.pending, s.cursorCount], [1, 2, 0, 3]);
+  assert.deepEqual(f.events().filter(e => e.type === 'EXCLUDE').map(e => [e.ref, e.reason]),
+    [[2, 'khong_hop_le'], [3, 'khong_hop_le']]);
+  assert.doesNotMatch(read(f.ledger), /entryReplay|netTB|ftNet|touch|ci95|pfNet/i);
+  assert.deepEqual(f.run('once', END - 1), s);
+  f.run('report', END - 1, '', 'BLIND');
+  const result = f.run('report', END, 'entry');
+  assert.deepEqual([result.n, result.nFirstTouch, result.excluded], [1, 1, 2]);
+  assert.ok(Math.abs(result.netTB - 0.8607) < 1e-12);
+  assert.ok(Math.abs(result.ftNetTB - 1.8614) < 1e-12);
+  assert.equal(result.inputHeadHash, s.headHash);
+  assert.deepEqual(files.map(read), before);
+  assert.deepEqual(f.events().slice(1, 4), accepts);
+});
+
 test('run lặp đúng lịch 15s trên đồng hồ giả, hai lượt vẫn chỉ một mẫu', t => {
   const f = setup(t);
   f.hook([signal()]);
@@ -387,7 +428,7 @@ test('journal thật chạm trần 300 và trả null, spool vẫn có giá gố
   assert.deepEqual([r.cursorCount, r.accepted, r.missed], [1, 1, 0]);
   assert.equal(read(f.spoolFile(id)), original);
   assert.equal(f.events()[1].receipt.id, id);
-  assert.equal(f.events()[1].signal.giaVao, 100);
+  assert.equal(f.events()[1].signal.giaVaoKeHoach, 100);
 });
 
 test('đóng nguồn đúng T1, từ chối tín hiệu gắn nhãn mirror dù chạy tại host chuẩn', t => {
