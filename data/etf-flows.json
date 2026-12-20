@@ -1,27 +1,23 @@
 {
-  "updated": "2026-12-19T01:11:14Z",
+  "updated": "2026-12-20T01:11:13Z",
   "source": "SoSoValue",
-  "total": -89352004.25,
-  "date": "2026-12-17",
+  "total": 12551830.025,
+  "date": "2026-12-18",
   "btc": {
-    "date": "2026-12-17",
-    "total": -89352004.25,
-    "total_value_traded": 2212769628,
-    "total_net_assets": 52968532847.603035,
-    "cum_net_inflow": 49057111854.528
+    "date": "2026-12-18",
+    "total": 12551830.025,
+    "total_value_traded": 1900215193,
+    "total_net_assets": 52509380692.22432,
+    "cum_net_inflow": 49069663684.553
   },
   "eth": {
-    "date": "2026-12-17",
-    "total": 49286845.7,
-    "total_value_traded": 742461044.3,
-    "total_net_assets": 7413154767.31476,
-    "cum_net_inflow": 10541077765.43085
+    "date": "2026-12-18",
+    "total": 42999831.62,
+    "total_value_traded": 545113863.2,
+    "total_net_assets": 7495037556.97048,
+    "cum_net_inflow": 10584077597.05085
   },
   "history": [
-    {
-      "date": "2026-11-19",
-      "total": -582193660.705
-    },
     {
       "date": "2026-11-20",
       "total": -669162059.12
@@ -97,6 +93,10 @@
     {
       "date": "2026-12-17",
       "total": -89352004.25
+    },
+    {
+      "date": "2026-12-18",
+      "total": 12551830.025
     }
   ]
 }
