@@ -44,19 +44,60 @@ function dieuHuong() {
 
 /* ---------- Vòng quét tín hiệu ---------- */
 let DANG_QUET = false;
-async function quetCoin(coin, veLai = false, ctx) {
-  try {
-    const kq = await phanTichCoin(coin, ctx);
-    capNhatSigChip(kq);
-    if (SCREEN_HIENTAI === "tinhieu") veTheTinHieu(kq);
-    if (SCREEN_HIENTAI === "bieudo" && coin === CHART_COIN) { vePanelSMC(kq); veCanvasSMC(kq); }
-    return kq;
-  } catch (e) {
-    console.warn("Quét lỗi", coin, e);
-    const cell = $(`#sig-${coin}`);
-    if (cell) { cell.innerHTML = ""; cell.appendChild(el("span", { class: "badge neutral", title: String(e.message || e) }, "lỗi dữ liệu")); }
-    return null;
+// Mọi nguồn quét dùng chung promise. Không chạy hai lượt cùng coin qua
+// ranh giới nến vì chính engine ghi SIGNAL_CACHE trước khi trả kết quả.
+const QUET_COIN_FLIGHTS = new Map();
+async function quetCoin(coin, veLai = false, ctx, nguon = "dinhKy") {
+  const now = Date.now(), moc = mocNen15(now);
+  const view = SCREEN_HIENTAI === "bieudo" && CHART_COIN === coin ? CHART_VIEW : null;
+  const old = QUET_COIN_FLIGHTS.get(coin);
+  // Tick, đồng hồ và render chỉ yêu cầu một lần mỗi mốc, kể cả khi lỗi.
+  // Trên Biểu đồ, gộp vòng quét định kỳ theo phút của timer 60s.
+  // Nút thủ công có thể thử lại khi không có yêu cầu đang chạy.
+  const cungPhut = old && Math.floor(old.start / 60000) === Math.floor(now / 60000);
+  const dungLai = old && old.moc === moc && (old.running ||
+    (view && (nguon === "moc" || (nguon !== "tay" && cungPhut))));
+  let job = old;
+  if (!dungLai) {
+    job = { moc, start: now, running: true, view, dinhKy: nguon === "dinhKy" };
+    QUET_COIN_FLIGHTS.set(coin, job);
+    job.promise = (async () => {
+      try {
+        if (old?.running) await old.promise;
+        if (moc !== mocNen15(Date.now()) || (!job.dinhKy && !chartDangMo(job.view))) {
+          if (QUET_COIN_FLIGHTS.get(coin) === job) QUET_COIN_FLIGHTS.delete(coin);
+          return null;
+        }
+        const kq = await phanTichCoin(coin, ctx);
+        if (kq && kq.coin === coin) {
+          capNhatSigChip(kq);
+          if (SCREEN_HIENTAI === "tinhieu") veTheTinHieu(kq);
+          return kq;
+        }
+        return null;
+      } catch (e) {
+        console.warn("Quét lỗi", coin, e);
+        job.loi = true;
+        const cell = $(`#sig-${coin}`);
+        if (cell) { cell.innerHTML = ""; cell.appendChild(el("span", { class: "badge neutral", title: String(e.message || e) }, "lỗi dữ liệu")); }
+        return null;
+      } finally {
+        job.running = false;
+        job.view = null;
+      }
+    })();
+  } else if (job.running) {
+    // Khi chờ qua mốc, giữ yêu cầu còn hiệu lực nếu màn được dựng lại.
+    if (view) job.view = view;
+    if (nguon === "dinhKy") job.dinhKy = true;
   }
+  const kq = await job.promise;
+  if (view && chartDangMo(view) && view.job !== job &&
+      QUET_COIN_FLIGHTS.get(coin) === job && moc === mocNen15(Date.now())) {
+    view.job = job;
+    hienThiBieuDo(view, kq, job.loi ? "Lỗi tải dữ liệu. Hãy thử phân tích lại." : "");
+  }
+  return kq;
 }
 const QUET_SONG_SONG = 6; // P1-2: số coin quét đồng thời mỗi lượt (giới hạn kết nối/trình duyệt)
 
@@ -201,7 +242,7 @@ function boot() {
 
   // Real-time chart: phân tích lại coin đang xem mỗi 60s
   setInterval(() => {
-    if (SCREEN_HIENTAI === "bieudo") quetCoin(CHART_COIN, true);
+    if (SCREEN_HIENTAI === "bieudo" && !document.hidden) quetCoin(CHART_COIN, true);
   }, 60e3);
   // Heatmap thanh lý: tự làm mới khi đang mở màn hình (real-time)
   setInterval(() => {

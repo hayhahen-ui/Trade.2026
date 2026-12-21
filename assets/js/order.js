@@ -19,9 +19,16 @@ function giaSan(san, coin) {
 }
 
 /* ---------- Mở phiếu lệnh ---------- */
-function moDatLenh({ coin, side = "long", san = "BINANCE", prefill = null } = {}) {
+function moDatLenh({ coin, side = "long", san = "BINANCE", prefill = null, tuBieuDo = false } = {}) {
   dongDatLenh();
-  const kq = SIGNAL_CACHE.get(coin) || null;
+  let kq = SIGNAL_CACHE.get(coin) || null;
+  if (tuBieuDo) {
+    // Chỉ lấy kế hoạch đang hiển thị, kiểm lại mốc cả khi đồng hồ chưa tick.
+    const v = CHART_VIEW;
+    kq = chartDangMo(v) && v.coin === coin && trangThaiNen15(v.kq, coin, Date.now()) === "moi" ? v.kq : null;
+    if (kq?.plan) side = kq.plan.side;
+    prefill = null;
+  }
   const plan = kq?.plan || null;
   if (plan && !["long", "short"].includes(side)) side = plan.side;
   const gia = giaSan(san, coin) ?? kq?.gia ?? 0;
@@ -47,6 +54,13 @@ function moDatLenh({ coin, side = "long", san = "BINANCE", prefill = null } = {}
       riskPct: SETTINGS.risk.riskPct,
       safety: null, kq,
     };
+  }
+  if (tuBieuDo) {
+    TICKET.chartSnapshot = Object.freeze({
+      coin, side: plan?.side ?? null, entry: plan?.entry ?? null, sl: plan?.sl ?? null,
+      tp1: plan?.tp1 ?? null, tp2: plan?.tp2 ?? null,
+      verdict: kq?.verdict ?? null, score: kq?.score ?? null, time: kq?.time ?? null,
+    });
   }
   // Sizing: mặc định theo Risk %; người dùng có thể nhập số lượng coin / giá trị lệnh
   TICKET.sizeMode = "risk";
@@ -95,6 +109,34 @@ function tinhTicket() {
   return { giaLive, entry, risk, rr, riskUsdt, qty, giaTri, margin, liq, slQuaLiq, von, lev, levMax, effRiskPct, pnlTP, pnlSL, roiTP, roiSL };
 }
 
+/* Chỉ cảnh báo trên phiếu mở từ Biểu đồ. Không tham gia quyết định xác nhận. */
+function veCanhBaoBieuDo(t, d) {
+  const s = t.chartSnapshot, box = $("#chart-order-warning");
+  if (!s || !box) return;
+  const lines = [];
+  if (["WAIT_CONFIRM", "PREPARE", "NO_TRADE"].includes(s.verdict)) {
+    lines.push("Hệ thống chưa xác nhận vào lệnh.");
+  }
+  if (!s.side) {
+    lines.push("Thiếu kế hoạch. Lệnh thủ công ngoài kế hoạch hệ thống. Giá trị gợi ý dựa trên giá live và ATR (thiếu ATR dùng 0,4% giá).");
+  } else {
+    if (s.side !== t.side) lines.push("Ngược hướng kế hoạch " + s.side.toUpperCase() + ".");
+    if (t.entryMode === "market") lines.push("Market khớp theo giá live, kế hoạch dùng Limit.");
+    // Dung sai 0 bước sau lamTron (2/4/8 chữ số tùy giá), so cả giá khớp Market.
+    const lech = [["Entry", d.entry, s.entry], ["SL", t.sl, s.sl], ["TP", t.tp, s.tp1]]
+      .filter(([, a, b]) => lamTron(a) !== lamTron(b)).map(([ten]) => ten);
+    if (lech.length) lines.push(lech.join(", ") + " lệch kế hoạch lúc mở phiếu.");
+  }
+  if (["LONG", "SHORT"].includes(s.verdict) && s.verdict !== t.side.toUpperCase()) {
+    lines.push("Ngược hướng tín hiệu " + s.verdict + ".");
+  }
+  box.hidden = !lines.length;
+  box.replaceChildren();
+  if (lines.length) box.append(
+    el("strong", {}, `⚠ Biểu đồ · ${s.coin} · ${s.verdict || "Chưa có tín hiệu"} · ${s.score ?? "—"}/100`),
+    ...lines.map(line => el("div", {}, line)));
+}
+
 /* ---------- Render phiếu ---------- */
 function veTicket() {
   const box = $("#order-box");
@@ -105,6 +147,10 @@ function veTicket() {
 
   box.appendChild(el("div", { class: "card-title" }, `🛒 Phiếu lệnh ${t.coin}/USDT — 2 bước an toàn`));
 
+  if (t.chartSnapshot) {
+    box.appendChild(el("div", { id: "chart-order-warning", class: "chart-order-warning", role: "status" }));
+    veCanhBaoBieuDo(t, d);
+  }
   /* Sàn + giá real-time */
   const sanRow = el("div", { class: "order-san" });
   for (const s of ["BINANCE", "OKX", "MEXC"]) {
@@ -247,10 +293,10 @@ function veTicket() {
 /* SL/TP mặc định lại khi đổi hướng */
 function capNhatSLTPMacDinh() {
   const t = TICKET;
-  const kq = SIGNAL_CACHE.get(t.coin);
+  const kq = t.chartSnapshot ? t.kq : SIGNAL_CACHE.get(t.coin);
   const gia = giaSan(t.san, t.coin) ?? kq?.gia ?? 0;
   const atr = kq?.ltf?.atr || gia * 0.004;
-  const plan = kq?.plan;
+  const plan = t.chartSnapshot || kq?.plan;
   if (plan && plan.side === t.side) { t.entryLimit = plan.entry; t.sl = plan.sl; t.tp = plan.tp1; t.entryMode = "limit"; }
   else {
     t.entryMode = "market"; t.entryLimit = gia;
@@ -415,6 +461,7 @@ function capNhatTicketGia(san, coin) {
   if (cell) { const g = giaSan(san, TICKET.coin); if (g) cell.textContent = fmtGia(g); }
   if (TICKET.entryMode !== "market" || san !== TICKET.san) return;
   const d = tinhTicket();
+  if (TICKET.chartSnapshot) veCanhBaoBieuDo(TICKET, d);
   const set = (id, txt, cls) => { const e = $(id); if (e) { e.textContent = txt; if (cls !== undefined) e.className = cls; } };
   set("#tk-entry", fmtGia(d.entry));
   const rrCls = d.rr >= SETTINGS.risk.minRR ? "up" : d.rr >= 1.5 ? "" : "down";
