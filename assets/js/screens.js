@@ -319,7 +319,115 @@ function capNhatSucKhoeNguon() {
 }
 
 /* ================= BIỂU ĐỒ ================= */
-let CHART_COIN = "BTC", CHART_TF = "15";
+let CHART_COIN = "BTC", CHART_VIEW = null;
+let CHART_HOVER = null, CHART_VE_CUOI = 0, CHART_REFETCH_LUC = null;
+const CHART_15M = 900000;
+function mocNen15(now) { return Math.floor(now / CHART_15M) * CHART_15M; }
+
+function demNguoc15(now) {
+  const closeAt = mocNen15(now) + CHART_15M, ms = closeAt - now;
+  const giay = Math.ceil(ms / 1000);
+  const hai = n => String(n).padStart(2, "0");
+  const vn = new Date(closeAt + 7 * 3600000);
+  return {
+    closeAt, con: hai(Math.floor(giay / 60)) + ":" + hai(giay % 60),
+    gio: hai(vn.getUTCHours()) + ":" + hai(vn.getUTCMinutes()),
+    pct: (CHART_15M - ms) * 100 / CHART_15M,
+    muc: ms <= 10000 ? "do" : ms <= 60000 ? "vang" : "thuong",
+  };
+}
+
+function chartDangMo(v) {
+  return !!v && v === CHART_VIEW && v.coin === CHART_COIN && SCREEN_HIENTAI === "bieudo" &&
+    v.canvas.isConnected && $("#smc-canvas") === v.canvas;
+}
+function dungBieuDo() {
+  const v = CHART_VIEW;
+  if (!v) return;
+  CHART_VIEW = null;
+  clearInterval(v.timer);
+  clearTimeout(v.cho);
+  v.observer?.disconnect();
+  window.removeEventListener("resize", v.resize);
+  window.removeEventListener("hashchange", v.tick);
+  document.removeEventListener("visibilitychange", v.tick);
+}
+
+function trangThaiNen15(kq, coin, now) {
+  const nen = kq?.candles15;
+  if (kq?.coin !== coin || !Array.isArray(nen) || !nen.length ||
+      !nen.every(c => c && [c.openTime, c.open, c.high, c.low, c.close].every(Number.isFinite) &&
+        c.low > 0 && c.high >= Math.max(c.open, c.close) && c.low <= Math.min(c.open, c.close))) return "thieu";
+  const moc = mocNen15(now);
+  if (!Number.isFinite(kq.time) || kq.time < moc || nen[nen.length - 1].openTime !== moc) return "cu";
+  return "moi";
+}
+
+function hienThiBieuDo(v, kq, loi = "") {
+  if (!chartDangMo(v)) return;
+  const now = Date.now(), tt = trangThaiNen15(kq, v.coin, now);
+  const cu = tt === "cu" || (!kq && v.cu);
+  const panel = $("#smc-panel"), nhan = $("#chart-ta-info");
+  const live = $("#smc-live"), updated = $("#smc-updated");
+  const trangThai = $("#chart-ta-state");
+  v.cu = cu;
+  v.kq = null;
+  nhan.replaceChildren();
+  updated.textContent = "";
+  if (tt !== "moi") {
+    const msg = loi || (cu ? "Đã sang nến mới, dữ liệu chưa cập nhật." : "Chưa có đủ dữ liệu nến 15m.");
+    live.textContent = cu ? "DỮ LIỆU CŨ" : loi.startsWith("Lỗi") ? "LỖI" : loi ? "ĐANG TẢI" : "THIẾU DỮ LIỆU";
+    live.className = "chart-status wait";
+    trangThai.textContent = msg;
+    trangThai.hidden = false;
+    v.canvas.getContext("2d")?.clearRect(0, 0, v.canvas.width, v.canvas.height);
+    panel.replaceChildren(el("div", { class: "card-title" }, `Phân tích SMC · ${v.coin}`), el("p", { class: "muted" }, msg));
+    return;
+  }
+  // Tick chỉ thay nến hiển thị. Không ghi ngược vào SIGNAL_CACHE của engine.
+  const candles15 = kq.candles15.slice();
+  candles15[candles15.length - 1] = { ...candles15[candles15.length - 1] };
+  const plan = kq.plan;
+  v.kq = { ...kq, candles15, htf: kq.htf || {}, mtf: kq.mtf || {}, ltf: kq.ltf || {},
+    plan: plan && ["long", "short"].includes(plan.side) &&
+      [plan.entry, plan.sl, plan.tp1].every(x => Number.isFinite(x) && x > 0) ? plan : null };
+  trangThai.hidden = true;
+  live.textContent = "● LIVE";
+  live.className = "chart-status";
+  updated.textContent = fmtGio(kq.time);
+  const { htf, ltf, cauTruc: ct } = v.kq;
+  const rsi = ltf.rsi;
+  nhan.append(
+    el("b", { class: biasClass(kq.verdict) }, `${kq.verdict || "—"} · ${kq.score ?? "—"}/100`),
+    el("span", {}, kq.phaseLabel || kq.phase || "Chưa rõ pha"),
+    el("span", {}, "Bias 4H " + (htf.bias ? biasLabel(htf.bias) : "—")),
+    el("span", {}, `4H ${ct?.htf || "—"} · 1H ${ct?.mtf || "—"} · 15m ${ct?.ltf || "—"}`),
+    el("span", {}, `RSI 15m ${fmtSo(rsi?.rsi, 1)} ${rsi?.zone || ""}`),
+    el("span", { class: "ta-ema50" }, "EMA50 4H " + fmtGia(htf.ema50)),
+    el("span", { class: "ta-ema200" }, "EMA200 4H " + fmtGia(htf.ema200)));
+  vePanelSMC(v.kq);
+  veCanvasSMC(v.kq);
+}
+
+function doiMocChart(v, now) {
+  const moc = mocNen15(now);
+  if (v.moc === moc || !chartDangMo(v) || document.hidden) return;
+  v.moc = moc;
+  v.cu = !!v.kq || v.cu;
+  CHART_HOVER = null;
+  // Nếu vòng 60s đã có nến mới trước đồng hồ thì dùng luôn kết quả đó.
+  const cached = SIGNAL_CACHE.get(v.coin);
+  hienThiBieuDo(v, cached);
+  if (v.kq || CHART_REFETCH_LUC === moc) return;
+  CHART_REFETCH_LUC = moc;
+  clearTimeout(v.cho);
+  v.cho = setTimeout(() => {
+    if (!chartDangMo(v)) return;
+    if (document.hidden) { v.moc = null; CHART_REFETCH_LUC = null; return; }
+    if (moc !== mocNen15(Date.now())) return v.tick();
+    quetCoin(v.coin, true, undefined, "moc");
+  }, 350);
+}
 
 /* v2.10.0 — nạp toàn bộ coin Binance vào dropdown Biểu đồ; watchlist ghim ⭐ đầu danh sách.
  * Chọn coin bất kỳ → quetCoin chạy full engine (cấu trúc, POI/OB, nến, dòng tiền,
@@ -338,109 +446,121 @@ function capNhatGhiChuCoinNgoai(sel) {
   if (!trongTram) {
     const note = el("div", { id: "coin-ngoai-note", class: "muted tiny", style: "margin:4px 0" },
       `ℹ️ ${CHART_COIN} ngoài watchlist trạm 24/7 — funding/OI/dòng tiền đa sàn có thể thiếu; phân tích nến, SMC, cấu trúc vẫn đầy đủ theo đúng luật hệ thống.`);
-    sel.parentElement && sel.parentElement.after(note);
+    $(".chart-clock")?.after(note);
   }
 }
 
 function renderBieuDo(root, params = {}) {
-  if (params.coin) CHART_COIN = params.coin;
-  root.innerHTML = "";
-
-  // Bộ chọn
-  const chon = el("div", { class: "toolbar" });
-  const selCoin = el("select", { class: "input", onchange: (e) => { CHART_COIN = e.target.value; renderBieuDo(root); } });
-  const inpTimCoin = el("input", {
-    class: "input", placeholder: "🔍 Tìm coin…", style: "width:130px",
-    oninput: () => {
-      const q = inpTimCoin.value.trim().toUpperCase();
-      for (const o of selCoin.options) o.hidden = !!(q && !o.text.toUpperCase().includes(q));
-    },
-  });
+  dungBieuDo();
+  if (params.coin && /^[A-Z0-9]+$/i.test(params.coin)) CHART_COIN = params.coin.toUpperCase();
+  CHART_HOVER = null;
+  CHART_REFETCH_LUC = null;
+  CHART_VE_CUOI = 0;
+  const coin = CHART_COIN;
+  const canvas = el("canvas", { id: "smc-canvas", class: "smc-canvas", "aria-label": `Nến ${coin} 15m` });
+  const v = CHART_VIEW = { coin, canvas, moc: document.hidden ? null : mocNen15(Date.now()) };
+  const selCoin = el("select", { class: "input", "aria-label": "Coin", onchange: e => {
+    if (chartDangMo(v)) renderBieuDo(root, { coin: e.target.value });
+  } });
+  const tim = el("input", { class: "input", placeholder: "Tìm coin…", "aria-label": "Tìm coin", oninput: () => {
+    const q = tim.value.trim().toUpperCase();
+    for (const o of selCoin.options) o.hidden = !!q && !o.text.toUpperCase().includes(q);
+  } });
+  const toolbar = el("div", { class: "toolbar" }, tim, selCoin, el("b", { class: "chart-tf" }, "15m"),
+    el("button", { class: "btn", onclick: () => {
+      if (chartDangMo(v)) quetCoin(coin, true, undefined, "tay");
+    } }, "Phân tích lại"),
+    el("button", { class: "btn primary", onclick: () => {
+      if (chartDangMo(v)) moDatLenh({ coin, tuBieuDo: true });
+    } }, "Đặt lệnh"));
+  const con = el("b", { class: "mono" }), gio = el("span"), progress = el("i");
+  const dem = el("div", { class: "chart-clock" },
+    el("span", {}, "Đóng nến ", el("span", { class: "chart-wide" }, "15m sau ")), con,
+    el("div", { class: "chart-track" }, progress), gio);
+  const card = el("div", { class: "card chart-card" },
+    el("div", { class: "chart-head" }, el("strong", {}, `${coin}/USDT · 15m`),
+      el("span", { id: "smc-live" }), el("span", { class: "mono muted", id: "smc-updated" })),
+    el("div", { id: "chart-ta-info" }),
+    el("div", { class: "chart-plot" }, canvas, el("div", { id: "chart-ta-state", role: "status" })),
+    el("div", { class: "chart-key" }, ...[
+      ["OB", "#ffa846"], ["FVG", "#bf9bff"], ["POI", "#4edab3"], ["EQH / EQL", "#ffd166"],
+      ["POC", "#f5b301"], ["Entry", "#4cc9f0"], ["SL", "#ff5d6c"], ["TP1 / TP2", "#2ed5a8"],
+    ].map(([k, color]) => el("span", { style: `--key:${color}` }, k))));
+  const panel = el("div", { class: "card smc-panel", id: "smc-panel" });
+  root.replaceChildren(el("section", { class: "chart-ta" }, toolbar, dem,
+    el("div", { class: "chart-grid" }, card, panel)));
   napDanhSachCoinBieuDo(selCoin);
-  const selTf = el("select", { class: "input", onchange: (e) => { CHART_TF = e.target.value; renderBieuDo(root); } });
-  for (const t of TV_INTERVALS) selTf.appendChild(el("option", { value: t.tv, ...(t.tv === CHART_TF ? { selected: "" } : {}) }, t.ten));
-  chon.appendChild(el("label", { class: "muted small" }, "Coin: "));
-  chon.appendChild(inpTimCoin);
-  chon.appendChild(selCoin);
-  chon.appendChild(el("label", { class: "muted small" }, "Khung: "));
-  chon.appendChild(selTf);
-  chon.appendChild(el("button", { class: "btn", onclick: () => quetCoin(CHART_COIN, true) }, "🔄 Phân tích lại"));
-  root.appendChild(chon);
 
-  const grid = el("div", { class: "chart-grid" });
-  // TradingView
-  const tvCard = el("div", { class: "card chart-card" });
-  const tvUrl = `https://s.tradingview.com/widgetembed/?symbol=${encodeURIComponent(TV_SYMBOLS(CHART_COIN))}&interval=${CHART_TF}&theme=dark&style=1&locale=vi_VN&hide_side_toolbar=0&allow_symbol_change=0&withdateranges=1&studies=${encodeURIComponent("STD;Volume")}`;
-  tvCard.appendChild(el("iframe", { src: tvUrl, class: "tv-iframe", allowtransparency: "true" }));
-  grid.appendChild(tvCard);
-
-  // Panel SMC
-  const panel = el("div", { class: "card smc-panel", id: "smc-panel" }, el("div", { class: "card-title" }, `🧠 Phân tích SMC — ${CHART_COIN}`), el("p", { class: "muted" }, "Đang phân tích…"));
-  grid.appendChild(panel);
-  root.appendChild(grid);
-
-  // Canvas SMC 15m — REAL-TIME
-  const canvas = el("canvas", { id: "smc-canvas", class: "smc-canvas", width: "1200", height: "440" });
-  const cv = el("div", { class: "card" },
-    el("div", { class: "card-title", style: "display:flex;align-items:center;gap:10px;flex-wrap:wrap" },
-      "🗺️ Bản đồ SMC khung 15m — OB (cam) · FVG (tím) · EQH/EQL (đứt) · POC (vàng) · Entry/SL/TP",
-      el("span", { class: "live-badge", id: "smc-live" }, "● LIVE"),
-      el("span", { class: "muted tiny", id: "smc-updated" }, "")),
-    canvas);
-  root.appendChild(cv);
-  canvas.addEventListener("mousemove", (e) => {
+  v.resize = () => {
+    if (!chartDangMo(v)) return;
+    doiMocChart(v, Date.now());
+    if (v.kq) veCanvasSMC(v.kq);
+  };
+  canvas.addEventListener("mousemove", e => {
+    if (!chartDangMo(v) || !v.kq) return;
     const r = canvas.getBoundingClientRect();
-    CHART_HOVER = { x: e.clientX - r.left, y: e.clientY - r.top }; // tọa độ CSS (vẽ nhân DPR bên trong)
-    const kqH = SIGNAL_CACHE.get(CHART_COIN);
-    if (kqH) veCanvasSMC(kqH);
+    CHART_HOVER = { x: e.clientX - r.left, y: e.clientY - r.top };
+    v.resize();
   });
   canvas.addEventListener("mouseleave", () => {
+    if (!chartDangMo(v)) return;
     CHART_HOVER = null;
-    const kqH = SIGNAL_CACHE.get(CHART_COIN);
-    if (kqH) veCanvasSMC(kqH);
+    v.resize();
   });
-
-  const kq = SIGNAL_CACHE.get(CHART_COIN);
-  if (kq) { vePanelSMC(kq); veCanvasSMC(kq); }
-  else quetCoin(CHART_COIN, true);
+  if (typeof ResizeObserver !== "undefined") {
+    v.observer = new ResizeObserver(v.resize);
+    v.observer.observe(canvas.parentElement);
+  }
+  window.addEventListener("resize", v.resize);
+  v.tick = () => {
+    if (CHART_VIEW !== v) return;
+    if (!chartDangMo(v)) return dungBieuDo();
+    if (document.hidden) return;
+    const now = Date.now(), clock = demNguoc15(now);
+    con.textContent = clock.con;
+    gio.textContent = clock.gio + " VN";
+    progress.style.width = clock.pct + "%";
+    dem.dataset.muc = clock.muc;
+    doiMocChart(v, now);
+  };
+  document.addEventListener("visibilitychange", v.tick);
+  window.addEventListener("hashchange", v.tick);
+  v.timer = setInterval(v.tick, 250);
+  const cached = SIGNAL_CACHE.get(coin);
+  hienThiBieuDo(v, cached, cached ? "" : "Đang phân tích…");
+  v.tick();
+  if (!v.kq && !document.hidden) {
+    CHART_REFETCH_LUC = v.moc;
+    quetCoin(coin, true, undefined, "moc");
+  }
 }
 
-/* ---------- REAL-TIME: cập nhật nến sống theo tick giá (gọi từ app.js) ---------- */
-let CHART_HOVER = null;
-let CHART_VE_CUOI = 0;
-let CHART_REFETCH_LUC = 0;
 function capNhatChartTick(coin, gia) {
-  if (!gia || coin !== CHART_COIN || SCREEN_HIENTAI !== "bieudo") return;
-  const kq = SIGNAL_CACHE.get(coin);
-  if (!kq?.candles15?.length) return;
-  const last = kq.candles15[kq.candles15.length - 1];
+  const v = CHART_VIEW;
+  if (!chartDangMo(v) || coin !== v.coin || !Number.isFinite(gia) || gia <= 0 || document.hidden) return;
   const now = Date.now();
-  if (now >= last.openTime + 15 * 60e3) {
-    // nến 15m đã đóng → phân tích lại toàn bộ (throttle 20s)
-    if (now - CHART_REFETCH_LUC > 20e3) { CHART_REFETCH_LUC = now; quetCoin(coin, true); }
-    return;
-  }
-  // cập nhật nến sống
+  doiMocChart(v, now);
+  if (!v.kq) return;
+  const last = v.kq.candles15.at(-1);
   last.close = gia;
-  if (gia > last.high) last.high = gia;
-  if (gia < last.low) last.low = gia;
-  if (now - CHART_VE_CUOI > 350) {
+  last.high = Math.max(last.high, gia);
+  last.low = Math.min(last.low, gia);
+  if (now - CHART_VE_CUOI >= 350) {
     CHART_VE_CUOI = now;
-    veCanvasSMC(kq);
-    const u = $("#smc-updated");
-    if (u) u.textContent = "cập nhật " + fmtGio(now);
+    veCanvasSMC(v.kq);
+    $("#smc-updated").textContent = fmtGio(now);
   }
 }
 
 function vePanelSMC(kq) {
   const panel = $("#smc-panel");
-  if (!panel || kq.coin !== CHART_COIN) return;
+  if (!panel || kq?.coin !== CHART_COIN) return;
   panel.innerHTML = "";
   panel.appendChild(el("div", { class: "card-title" }, `🧠 Phân tích SMC — ${kq.coin} · ${fmtGio(kq.time)}`));
-  const vd = el("div", { class: `verdict ${biasClass(kq.verdict)}` }, `${verdictLabel(kq.verdict)} — ${kq.score}/100đ`);
+  const vd = el("div", { class: `verdict ${biasClass(kq.verdict)}` }, `${kq.verdict ? verdictLabel(kq.verdict) : "—"} — ${kq.score ?? "—"}/100đ`);
   panel.appendChild(vd);
-  panel.appendChild(el("div", { class: "kv" }, el("span", {}, "Pha setup"), el("b", {}, kq.phaseLabel)));
-  panel.appendChild(el("div", { class: "kv" }, el("span", {}, "Bias 4H"), el("b", { class: biasClass(kq.htf.bias) }, `${biasLabel(kq.htf.bias)} (${kq.htf.ctBias})`)));
+  panel.appendChild(el("div", { class: "kv" }, el("span", {}, "Pha setup"), el("b", {}, kq.phaseLabel || kq.phase || "—")));
+  panel.appendChild(el("div", { class: "kv" }, el("span", {}, "Bias 4H"), el("b", { class: biasClass(kq.htf.bias) }, `${biasLabel(kq.htf.bias)} (${kq.htf.ctBias || "—"})`)));
   // v2.6.0: 3 trạng thái cấu trúc thị trường (kiến thức "18 phút") + quy tắc khung chính
   if (kq.cauTruc) {
     const ct = kq.cauTruc;
@@ -454,7 +574,7 @@ function vePanelSMC(kq) {
   if (kq.chatLuongOB) {
     const qb = kq.chatLuongOB;
     const cls = qb.xepLoai === "YẾU" ? "down" : qb.xepLoai === "KHỎE" ? "up" : "";
-    const cb0 = qb.canhBao.length ? qb.canhBao[0] : (qb.chiTiet[0] || "");
+    const cb0 = qb.canhBao?.length ? qb.canhBao[0] : (qb.chiTiet?.[0] || "");
     panel.appendChild(el("div", { class: "kv" }, el("span", {}, "🧱 Chất lượng OB"),
       el("b", { class: cls, title: cb0 }, `${qb.xepLoai} · ${qb.diem}đ · chạm ${qb.soLanCham} lần · strength ${qb.strength}`)));
   }
@@ -462,14 +582,15 @@ function vePanelSMC(kq) {
   if (kq.chatLuongNen) {
     const cn = kq.chatLuongNen;
     const cls = cn.xepLoai === "MẠNH" ? "up" : (cn.xepLoai === "CHỐNG LỆNH" || cn.xepLoai === "YẾU") ? "down" : "";
-    const nd = cn.mau.length ? cn.mau.join(" + ") : "không có mẫu rõ";
-    const tt0 = cn.canhBao[0] || cn.chiTiet[0] || "";
+    const nd = cn.mau?.length ? cn.mau.join(" + ") : "không có mẫu rõ";
+    const tt0 = cn.canhBao?.[0] || cn.chiTiet?.[0] || "";
     panel.appendChild(el("div", { class: "kv" }, el("span", {}, "🕯️ Bối cảnh nến"),
       el("b", { class: cls, title: tt0 }, `${cn.xepLoai} · ${cn.diem}đ · ${nd} (${cn.viTri})`)));
     if (cn.volXacNhan) panel.appendChild(el("div", { class: "kv" }, el("span", {}, "📊 Volume nến"), el("span", { class: "up small" }, `x${cn.volRatio} TB — có xác nhận`)));
   }
+  if (kq.htf.ema50) panel.appendChild(el("div", { class: "kv" }, el("span", {}, "EMA50 4H"), el("b", { class: "mono" }, fmtGia(kq.htf.ema50))));
   if (kq.htf.ema200) panel.appendChild(el("div", { class: "kv" }, el("span", {}, "EMA200 4H"), el("b", { class: "mono" }, fmtGia(kq.htf.ema200))));
-  if (kq.mtf.range) panel.appendChild(el("div", { class: "kv" }, el("span", {}, "Dải giá 1H"), el("b", {}, `${kq.mtf.range.vung.toUpperCase()} (${kq.mtf.range.viTriPct}%)`)));
+  if (kq.mtf.range?.vung) panel.appendChild(el("div", { class: "kv" }, el("span", {}, "Dải giá 1H"), el("b", {}, `${kq.mtf.range.vung.toUpperCase()} (${kq.mtf.range.viTriPct}%)`)));
   if (kq.mtf.poc) panel.appendChild(el("div", { class: "kv" }, el("span", {}, "POC volume 1H"), el("b", { class: "mono" }, fmtGia(kq.mtf.poc))));
   if (kq.dongTien) {
     const dt = kq.dongTien;
@@ -478,13 +599,13 @@ function vePanelSMC(kq) {
     if (dt.lenhLon) panel.appendChild(el("div", { class: "kv" }, el("span", {}, "Lệnh lớn 1h (mua/bán)"),
       el("b", { class: "mono" }, `${fmtUsd(dt.lenhLon.buy)} / ${fmtUsd(dt.lenhLon.sell)}`)));
   }
-  if (kq.phaiSinh) {
+  if (kq.phaiSinh?.funding) {
     const ps = kq.phaiSinh;
     const fCls = ps.funding.muc > 0 ? "up" : ps.funding.muc < 0 ? "down" : "";
     panel.appendChild(el("div", { class: "kv" }, el("span", {}, "💱 Funding 8h"),
       el("b", { class: fCls }, `${ps.funding.nhan}${ps.funding.annualized != null ? ` (${ps.funding.annualized >= 0 ? "+" : ""}${ps.funding.annualized.toFixed(1)}%/năm)` : ""}`)));
-    if (ps.oi.thayDoi24h != null) panel.appendChild(el("div", { class: "kv" }, el("span", {}, "OI 24h"),
-      el("b", { class: "mono" }, `${ps.oi.thayDoi24h >= 0 ? "+" : ""}${ps.oi.thayDoi24h.toFixed(1)}%${ps.oi.tinHieu.id !== "neutral" && ps.oi.tinHieu.id !== "unknown" ? " · " + ps.oi.tinHieu.nhan : ""}`)));
+    if (ps.oi?.thayDoi24h != null) panel.appendChild(el("div", { class: "kv" }, el("span", {}, "OI 24h"),
+      el("b", { class: "mono" }, `${ps.oi.thayDoi24h >= 0 ? "+" : ""}${ps.oi.thayDoi24h.toFixed(1)}%${ps.oi.tinHieu && ps.oi.tinHieu.id !== "neutral" && ps.oi.tinHieu.id !== "unknown" ? " · " + ps.oi.tinHieu.nhan : ""}`)));
     if (ps.liq?.total) panel.appendChild(el("div", { class: "kv" }, el("span", {}, "Thanh lý 24h"),
       el("b", { class: "mono" }, `${fmtUsd(ps.liq.total)}${ps.liq.ratio != null ? ` · L/S ${ps.liq.ratio >= 10 ? "≥10" : ps.liq.ratio.toFixed(1)}` : ""}`)));
     if (ps.hv?.pct != null) panel.appendChild(el("div", { class: "kv" }, el("span", {}, "Volatility"),
@@ -495,7 +616,7 @@ function vePanelSMC(kq) {
   if (kq.ltf.sweep) panel.appendChild(el("div", { class: "kv" }, el("span", {}, "Sweep"), el("b", {}, `${kq.ltf.sweep.phia === "long" ? "quét đáy" : "quét đỉnh"} ${fmtGia(kq.ltf.sweep.mucQuet)}`)));
   if (kq.ltf.choch) panel.appendChild(el("div", { class: "kv" }, el("span", {}, "CHoCH"), el("b", {}, `${fmtGia(kq.ltf.choch.mucPhaVo)} ${kq.ltf.choch.bodyClose ? "✓body" : "⚠wick"}${kq.ltf.idm ? " ✓IDM" : ""}`)));
   if (kq.ltf.rsi?.rsi != null) panel.appendChild(el("div", { class: "kv" }, el("span", {}, "RSI 15m"), el("b", {}, `${fmtSo(kq.ltf.rsi.rsi, 0)} (${kq.ltf.rsi.zone})${kq.ltf.rsi.reversal ? " · " + (kq.ltf.rsi.reversal === "positive" ? "đảo chiều dương" : "đảo chiều âm") : ""}`)));
-  if (kq.poi) panel.appendChild(el("div", { class: "kv" }, el("span", {}, "POI"), el("b", { class: "mono" }, `${kq.poi.nguon}: ${fmtGia(kq.poi.zone[0])} – ${fmtGia(kq.poi.zone[1])}`)));
+  if (kq.poi?.zone) panel.appendChild(el("div", { class: "kv" }, el("span", {}, "POI"), el("b", { class: "mono" }, `${kq.poi.nguon}: ${fmtGia(kq.poi.zone[0])} – ${fmtGia(kq.poi.zone[1])}`)));
   if (kq.heatmap?.namCham) {
     const nc = kq.heatmap.namCham;
     panel.appendChild(el("div", { class: "kv" }, el("span", {}, "🧲 Nam châm thanh lý"),
@@ -509,14 +630,14 @@ function vePanelSMC(kq) {
       el("div", { class: "plan-title" }, `📋 Kế hoạch ${kq.plan.side.toUpperCase()}`),
       el("div", { class: "kv" }, el("span", {}, "Entry"), el("b", { class: "mono" }, `${fmtGia(kq.plan.entry)} (limit 2: ${fmtGia(kq.plan.entrySau)})`)),
       el("div", { class: "kv" }, el("span", {}, "Stoploss"), el("b", { class: "mono down" }, fmtGia(kq.plan.sl))),
-      el("div", { class: "kv" }, el("span", {}, `TP1 (1:${kq.plan.rr1})`), el("b", { class: "mono up" }, fmtGia(kq.plan.tp1))),
-      el("div", { class: "kv" }, el("span", {}, `TP2 (1:${kq.plan.rr2})`), el("b", { class: "mono up" }, fmtGia(kq.plan.tp2))),
+      el("div", { class: "kv" }, el("span", {}, kq.plan.rr1 != null ? `TP1 (1:${kq.plan.rr1})` : "TP1"), el("b", { class: "mono up" }, fmtGia(kq.plan.tp1))),
+      kq.plan.tp2 ? el("div", { class: "kv" }, el("span", {}, kq.plan.rr2 != null ? `TP2 (1:${kq.plan.rr2})` : "TP2"), el("b", { class: "mono up" }, fmtGia(kq.plan.tp2))) : null,
       kq.plan.tpLiq ? el("div", { class: "kv" }, el("span", {}, "TP thanh khoản"), el("b", { class: "mono" }, `${fmtGia(kq.plan.tpLiq)} (1:${kq.plan.rrLiq})`)) : null,
       kq.plan.tpNamCham ? el("div", { class: "kv" }, el("span", {}, "🧲 TP nam châm TL"), el("b", { class: "mono" }, `${fmtGia(kq.plan.tpNamCham)}${kq.plan.rrNamCham ? ` (1:${kq.plan.rrNamCham})` : ""} · ${fmtUsd(kq.plan.usdNamCham)}`)) : null,
-      el("div", { class: "kv" }, el("span", {}, `Khối lượng (risk ${SETTINGS.risk.riskPct}%)`), el("b", { class: "mono" }, `${kq.plan.sizing.qty} ${kq.coin} ≈ ${fmtUsd(kq.plan.sizing.giaTri)}`)),
+      kq.plan.sizing ? el("div", { class: "kv" }, el("span", {}, `Khối lượng (risk ${SETTINGS.risk.riskPct}%)`), el("b", { class: "mono" }, `${kq.plan.sizing.qty} ${kq.coin} ≈ ${fmtUsd(kq.plan.sizing.giaTri)}`)) : null,
     ));
   }
-  if (kq.canhBao.length) {
+  if (kq.canhBao?.length) {
     panel.appendChild(el("div", { class: "warn-box" }, ...kq.canhBao.map(w => el("div", {}, "⚠ " + w))));
   }
 }
@@ -527,32 +648,47 @@ function vePanelSMC(kq) {
  * Entry/SL/TP · sweep/CHoCH — chỉ thay đổi cách render. */
 function veCanvasSMC(kq) {
   const canvas = $("#smc-canvas");
-  if (!canvas || kq.coin !== CHART_COIN) return;
+  if (!canvas || kq?.coin !== CHART_COIN) return;
   const candles = kq.candles15;
-  if (!candles?.length) return;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return;
+  if (!candles?.length) { ctx.clearRect(0, 0, canvas.width, canvas.height); return; }
 
   /* ---- HiDPI: vẽ theo CSS pixel, scale bằng DPR cho nét ---- */
-  const dpr = Math.min(2, window.devicePixelRatio || 1);
-  const cssW = Math.max(320, Math.round(canvas.clientWidth || 1200));
-  const cssH = 440;
-  canvas.width = Math.round(cssW * dpr);
-  canvas.height = Math.round(cssH * dpr);
-  const ctx = canvas.getContext("2d");
+  const dpr = window.devicePixelRatio || 1;
+  const W = canvas.clientWidth, H = canvas.clientHeight;
+  if (!W || !H) return;
+  const bw = Math.round(W * dpr), bh = Math.round(H * dpr);
+  if (canvas.width !== bw) canvas.width = bw;
+  if (canvas.height !== bh) canvas.height = bh;
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  const W = cssW, H = cssH;
+  ctx.textAlign = "left";
+  if (W < 150 || H < 100) { ctx.clearRect(0, 0, W, H); return; }
 
   /* ---- Bố cục kiểu TradingView ---- */
-  const AXIS_W = 78;                       // trục giá phải
+  const AXIS_W = W < 540 ? 87 : 108;                       // trục giá phải
   const TIME_H = 24;                       // trục thời gian dưới
   const VOL_H = Math.round(H * 0.13);      // dải volume
-  const plotW = W - AXIS_W, plotH = H - TIME_H - VOL_H, padT = 14;
+  const padT = 10, plotW = W - AXIS_W, plotH = H - TIME_H - VOL_H - padT;
   const volTop = padT + plotH;
 
   /* ---- Thang giá ---- */
   let lo = Infinity, hi = -Infinity;
   for (const c of candles) { lo = Math.min(lo, c.low); hi = Math.max(hi, c.high); }
-  if (kq.plan) { lo = Math.min(lo, kq.plan.sl); hi = Math.max(hi, kq.plan.tp2); }
-  const pad = (hi - lo) * 0.07; lo -= pad; hi += pad;
+  const tick = typeof PRICE_HUB !== "undefined" ? PRICE_HUB?.gia(kq.coin) : null;
+  const giaLive = tick > 0 && Number.isFinite(tick) ? tick : candles.at(-1).close;
+  const plan = kq.plan;
+  for (const p of [giaLive, plan?.sl, plan?.tp2, plan?.entry, plan?.tp1]) {
+    if (Number.isFinite(p) && p > 0) { lo = Math.min(lo, p); hi = Math.max(hi, p); }
+  }
+  if (!Number.isFinite(lo) || !Number.isFinite(hi)) return;
+  const pad = Math.max((hi - lo) * 0.07, Math.abs(hi) * 1e-6, 1e-12);
+  lo -= pad; hi += pad;
+  const trongThang = p => Number.isFinite(p) && p >= lo && p <= hi;
+  const emas = [
+    { p: kq.htf?.ema50, t: "EMA50", c: "#73b4ff" },
+    { p: kq.htf?.ema200, t: "EMA200", c: "#d3a1ff" },
+  ].filter(e => trongThang(e.p));
   const X = (i) => (i + 0.5) * (plotW / candles.length);
   const Y = (p) => padT + plotH * (1 - (p - lo) / (hi - lo));
   const barW = plotW / candles.length;
@@ -566,7 +702,7 @@ function veCanvasSMC(kq) {
   ctx.save();
   ctx.fillStyle = "rgba(148,163,184,.10)";
   ctx.font = "800 44px Plus Jakarta Sans, sans-serif";
-  ctx.fillText(`${kq.coin}USDT · 15`, 14, 58);
+  ctx.fillText(`${kq.coin} · 15m`, 14, 54, plotW - 24);
   ctx.restore();
 
   /* ---- Bước giá "đẹp" kiểu TV (1 / 2 / 2.5 / 5 × 10^n) ---- */
@@ -578,9 +714,10 @@ function veCanvasSMC(kq) {
 
   /* ---- Zones SMC (dưới nến) ---- */
   ctx.save();
-  ctx.beginPath(); ctx.rect(0, 0, plotW, padT + plotH); ctx.clip();
+  ctx.beginPath(); ctx.rect(0, 0, plotW, H - TIME_H); ctx.clip();
   const veZone = (zone, mau, nhan) => {
-    const y1 = Y(zone[1]), y2 = Y(zone[0]);
+    if (!Number.isFinite(zone?.[0]) || !Number.isFinite(zone?.[1]) || zone[0] > hi || zone[1] < lo) return;
+    const y1 = Math.max(0, Y(zone[1])), y2 = Math.min(volTop, Y(zone[0]));
     ctx.fillStyle = mau;
     ctx.fillRect(0, y1, plotW, Math.max(2, y2 - y1));
     if (nhan) {
@@ -618,7 +755,15 @@ function veCanvasSMC(kq) {
     const x = Math.round(X(i)) + 0.5;
     ctx.strokeStyle = "rgba(120,150,200,.06)";
     ctx.beginPath(); ctx.moveTo(x, padT); ctx.lineTo(x, padT + plotH); ctx.stroke();
-    ctx.fillText(fmtGioTV(candles[i].openTime), X(i), H - TIME_H / 2);
+  }
+  ctx.textAlign = "left";
+
+  ctx.restore();
+  ctx.font = "10px JetBrains Mono, monospace";
+  ctx.textAlign = "center"; ctx.textBaseline = "middle";
+  ctx.fillStyle = "#92a7c3";
+  for (let i = 0; i < candles.length; i += lblStep) {
+    ctx.fillText(fmtGioTV(candles[i].openTime), clamp(X(i), 32, plotW - 32), H - TIME_H / 2);
   }
   ctx.textAlign = "left";
 
@@ -636,7 +781,9 @@ function veCanvasSMC(kq) {
     }
   }
 
-  /* ---- Nến (TV: bấc mảnh, thân đặc) ---- */
+  ctx.save();
+  ctx.beginPath(); ctx.rect(0, 0, plotW, volTop); ctx.clip();
+  /* ---- Nến (bấc mảnh, thân đặc) ---- */
   ctx.lineWidth = 1;
   for (let i = 0; i < candles.length; i++) {
     const c = candles[i], x = X(i), tang = c.close >= c.open;
@@ -653,15 +800,16 @@ function veCanvasSMC(kq) {
 
   /* ---- Đường ngang SMC: EQH/EQL · POC · Entry/SL/TP ---- */
   const veHLine = (p, mau, dash, rong = 1) => {
-    if (p == null) return;
+    if (!trongThang(p)) return;
     const y = Math.round(Y(p)) + 0.5;
     ctx.strokeStyle = mau; ctx.lineWidth = rong; ctx.setLineDash(dash);
     ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(plotW, y); ctx.stroke();
     ctx.setLineDash([]); ctx.lineWidth = 1;
   };
-  for (const e of kq.mtf.eq?.eqh || []) veHLine(e.gia, "rgba(255,209,102,.75)", [5, 4]);
-  for (const e of kq.mtf.eq?.eql || []) veHLine(e.gia, "rgba(255,209,102,.75)", [5, 4]);
-  if (kq.mtf.poc) veHLine(kq.mtf.poc, "rgba(245,179,1,.8)", [2, 3]);
+  for (const e of kq.mtf?.eq?.eqh || []) veHLine(e.gia, "rgba(255,209,102,.75)", [5, 4]);
+  for (const e of kq.mtf?.eq?.eql || []) veHLine(e.gia, "rgba(255,209,102,.75)", [5, 4]);
+  if (kq.mtf?.poc) veHLine(kq.mtf.poc, "rgba(245,179,1,.8)", [2, 3]);
+  for (const ema of emas) veHLine(ema.p, ema.c, [8, 4]);
   if (kq.plan) {
     veHLine(kq.plan.entry, "#4cc9f0", [], 1.2);
     veHLine(kq.plan.sl, "#ff5d6c", [], 1.2);
@@ -670,20 +818,21 @@ function veCanvasSMC(kq) {
   }
 
   /* ---- Đánh dấu sweep / CHoCH ---- */
-  const idxBase = kq.candles15.length - candles.length;
+  // Engine trả index trên toàn lịch sử, còn candles15 chỉ giữ 90 nến.
+  const viTri = mark => mark.time != null ? candles.findIndex(c => c.openTime === mark.time) : mark.index;
   ctx.font = "600 11px Plus Jakarta Sans, sans-serif";
-  if (kq.ltf.sweep) {
-    const i = kq.ltf.sweep.index - idxBase;
+  if (kq.ltf?.sweep) {
+    const i = viTri(kq.ltf.sweep);
     if (i >= 0 && i < candles.length) {
       ctx.fillStyle = "#ffd166";
-      ctx.fillText("⚡", X(i) - 6, Y(kq.ltf.sweep.wick) + (kq.ltf.sweep.phia === "long" ? 16 : -8));
+      ctx.fillText("Sweep", clamp(X(i) - 14, 2, plotW - 42), Y(kq.ltf.sweep.wick) + (kq.ltf.sweep.phia === "long" ? 16 : -8));
     }
   }
-  if (kq.ltf.choch) {
-    const i = kq.ltf.choch.index - idxBase;
+  if (kq.ltf?.choch) {
+    const i = viTri(kq.ltf.choch);
     if (i >= 0 && i < candles.length) {
       ctx.fillStyle = "#4cc9f0";
-      ctx.fillText("CHoCH", X(i) - 18, Y(kq.ltf.choch.mucPhaVo) - 8);
+      ctx.fillText("CHoCH", clamp(X(i) - 18, 2, plotW - 42), Y(kq.ltf.choch.mucPhaVo) - 8);
     }
   }
   ctx.restore(); // hết clip
@@ -705,26 +854,36 @@ function veCanvasSMC(kq) {
   }
 
   /* ---- Pill nhãn trên trục giá cho các đường SMC (chống đè nhau) ---- */
-  const pills = [];
-  for (const e of kq.mtf.eq?.eqh || []) pills.push({ p: e.gia, t: "EQH", c: "#8a6d1a", bg: "rgba(255,209,102,.16)" });
-  for (const e of kq.mtf.eq?.eql || []) pills.push({ p: e.gia, t: "EQL", c: "#8a6d1a", bg: "rgba(255,209,102,.16)" });
-  if (kq.mtf.poc) pills.push({ p: kq.mtf.poc, t: "POC", c: "#f5b301", bg: "rgba(245,179,1,.18)" });
+  const pills = emas.map(e => ({ ...e, bg: "#16243b" }));
+  for (const e of kq.mtf?.eq?.eqh || []) pills.push({ p: e.gia, t: "EQH", c: "#ffd166", bg: "rgba(255,209,102,.16)" });
+  for (const e of kq.mtf?.eq?.eql || []) pills.push({ p: e.gia, t: "EQL", c: "#ffd166", bg: "rgba(255,209,102,.16)" });
+  if (kq.mtf?.poc) pills.push({ p: kq.mtf.poc, t: "POC", c: "#f5b301", bg: "rgba(245,179,1,.18)" });
   if (kq.plan) {
     pills.push({ p: kq.plan.entry, t: "ENTRY", c: "#4cc9f0", bg: "rgba(76,201,240,.16)" });
     pills.push({ p: kq.plan.sl, t: "SL", c: "#ff5d6c", bg: "rgba(255,93,108,.16)" });
     pills.push({ p: kq.plan.tp1, t: "TP1", c: "#2ed5a8", bg: "rgba(46,213,168,.16)" });
     pills.push({ p: kq.plan.tp2, t: "TP2", c: "#2ed5a8", bg: "rgba(46,213,168,.10)" });
   }
-  pills.sort((a, b) => b.p - a.p);
-  let lastY = -Infinity;
-  for (const pl of pills) {
-    let y = Math.max(padT + 7, Math.min(padT + plotH - 7, Y(pl.p)));
-    if (y - lastY < 15) y = lastY + 15; // dồn xuống tránh đè
-    if (y > padT + plotH - 7) continue;
-    lastY = y;
+  // Chừa ô giá live, ưu tiên kế hoạch nếu thiếu chỗ. Dồn nhãn theo
+  // thứ tự giá, giữ cả TP2 sát đáy trong vùng vẽ trên màn hình hẹp.
+  const liveY = Math.round(Y(giaLive)) + 0.5, gap = 16;
+  const tren = Math.max(0, Math.floor((liveY - padT - 7) / gap));
+  const duoi = Math.max(0, Math.floor((volTop - 7 - liveY) / gap));
+  const uuTien = p => ["ENTRY", "SL", "TP1", "TP2"].includes(p.t) ? 0 : 1;
+  const nhan = pills.filter(p => trongThang(p.p))
+    .sort((a, b) => uuTien(a) - uuTien(b)).slice(0, tren + duoi).sort((a, b) => b.p - a.p);
+  const soTren = clamp(nhan.filter(p => p.p >= giaLive).length, Math.max(0, nhan.length - duoi), tren);
+  let minY = padT + 7;
+  for (const [i, pl] of nhan.entries()) {
+    if (i === soTren) minY = liveY + gap;
+    const maxY = i < soTren ? liveY - gap * (soTren - i) : volTop - 7 - gap * (nhan.length - 1 - i);
+    const y = clamp(Y(pl.p), minY, maxY);
+    minY = y + gap;
     const label = `${pl.t} ${fmtGia(pl.p)}`;
     const tw = ctx.measureText(label).width + 10;
     const bx = Math.min(plotW + AXIS_W - tw - 2, plotW + 3);
+    ctx.fillStyle = "#0e1626";
+    ctx.fillRect(bx, y - 7, tw, 14);
     ctx.fillStyle = pl.bg;
     ctx.fillRect(bx, y - 7, tw, 14);
     ctx.fillStyle = pl.c;
@@ -732,7 +891,6 @@ function veCanvasSMC(kq) {
   }
 
   /* ---- Đường GIÁ HIỆN TẠI (live) — pill màu theo tăng/giảm ---- */
-  const giaLive = (typeof PRICE_HUB !== "undefined" && PRICE_HUB?.gia(kq.coin)) ?? candles[candles.length - 1].close;
   const prevClose = candles[candles.length - 2]?.close ?? giaLive;
   if (giaLive >= lo && giaLive <= hi) {
     const yG = Math.round(Y(giaLive)) + 0.5, tang = giaLive >= prevClose;
