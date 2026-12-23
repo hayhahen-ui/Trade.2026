@@ -2,8 +2,8 @@
  "version": 1,
  "startedAt": 1795698969381,
  "lastBarTs": {
-  "15m": 1797983100,
-  "1m": 1797984360
+  "15m": 1797984000,
+  "1m": 1797985260
  },
  "lastFire": {
   "1m-fast:DOWN": 1797978540000,
@@ -34,27 +34,6 @@
    "dueTs": 1797985500000
   },
   {
-   "alertId": "E-1797970500-15m:UP",
-   "coin": "BTC",
-   "mark": 240,
-   "baseClose": 46602.51,
-   "dueTs": 1797984900000
-  },
-  {
-   "alertId": "E-1797970500-15m:UP",
-   "coin": "ETH",
-   "mark": 240,
-   "baseClose": 1507.7,
-   "dueTs": 1797984900000
-  },
-  {
-   "alertId": "E-1797970500-15m:UP",
-   "coin": "SOL",
-   "mark": 240,
-   "baseClose": 59.14,
-   "dueTs": 1797984900000
-  },
-  {
    "alertId": "E-1797978540-1m-fast:DOWN",
    "coin": "BTC",
    "mark": 240,
@@ -76,7 +55,7 @@
    "dueTs": 1797992940000
   }
  ],
- "lastPollAt": 1797984430728,
+ "lastPollAt": 1797985329101,
  "channels": {
   "telegram": {
    "lastSentAt": 0
@@ -90,8 +69,8 @@
  },
  "counters": {
   "alerts": 59,
-  "forwards": 522,
-  "polls": 7053,
+  "forwards": 525,
+  "polls": 7056,
   "fetchErrors": 0
  }
 }
