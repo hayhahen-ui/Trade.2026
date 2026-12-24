@@ -21,7 +21,7 @@ module.exports = async function checkCollector(rows, now) {
     static now() { return now; }
   }
   const run = (script, deps) => {
-    const imports = { fs, path, vm, "./flow-store": { docKhoFlow: () => null }, ...deps };
+    const imports = { fs, path, vm, "./flow-store": { docKhoFlow: () => null }, "./journal-archive.js": require("./journal-archive.js"), ...deps };
     const code = fs.readFileSync(path.join(__dirname, script), "utf8");
     return vm.runInNewContext(code + "\nmain()", {
       __dirname: path.join(root, "tools"), module: { exports: {} },

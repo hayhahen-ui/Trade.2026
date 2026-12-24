@@ -24,6 +24,7 @@ canvas{width:100%;height:180px;background:#11161d;border:1px solid #21262d;borde
 <p><a href="./">← Về trang chính</a></p>
 <script>
 const JOURNAL_URL="https://raw.githubusercontent.com/hayhahen-ui/Trade.2026/data/data/journal-247.json";
+const DATA_BASE=JOURNAL_URL.replace(/journal-247\.json$/,"");
 const fmt=(x,d=2)=>(x>=0?"+":"")+x.toFixed(d);
 const cls=x=>x>=0?"pos":"neg";
 function stats(rows){
@@ -38,13 +39,34 @@ function table(rows){
   return "<table><tr><th>Nhóm</th><th>n</th><th>Win%</th><th>net R</th><th>gross R</th><th>Expectancy</th><th>PF</th></tr>"+
    rows.map(([k,s])=>`<tr><td>${k}${s.n<10?' <span class="warn">(mẫu nhỏ)</span>':""}</td><td>${s.n}</td><td>${s.wr.toFixed(1)}%</td><td class="${cls(s.net)}">${fmt(s.net)}</td><td class="${cls(s.gross)}">${fmt(s.gross)}</td><td class="${cls(s.exp)}">${fmt(s.exp,3)}R</td><td>${s.pf==null?"—":s.pf.toFixed(2)}</td></tr>`).join("")+"</table>";
 }
-fetch(JOURNAL_URL+"?t="+Date.now()).then(r=>{if(!r.ok)throw new Error(r.status);return r.json()}).then(d=>{
-  const all=d.tinHieu||[];
+/* NT1 Wave 2e: gộp archive tháng + store cũ (ngoài 120) + 120 mới nhất, khử trùng id
+ * (bản mới hơn thắng), xếp theo tsVao tăng dần. */
+function gopTinHieuBaoCao(d,archiveDocs){
+  const byId=new Map();
+  const add=r=>{if(r&&typeof r.id==="string"&&r.id)byId.set(r.id,r)};
+  (archiveDocs||[]).forEach(a=>((a&&a.tinHieu)||[]).forEach(add));
+  ((d&&d.tinHieuStoreCu)||[]).forEach(add);
+  ((d&&d.tinHieu)||[]).forEach(add);
+  return [...byId.values()].sort((a,b)=>(a.tsVao||0)-(b.tsVao||0));
+}
+function taiJson(u){return fetch(u+(u.includes("?")?"&":"?")+"t="+Date.now()).then(r=>{if(!r.ok)throw new Error(r.status);return r.json()})}
+function taiArchive(d){
+  const ds=(d&&d.meta&&Array.isArray(d.meta.archiveFiles))?Promise.resolve(d.meta.archiveFiles)
+    :taiJson(DATA_BASE+"journal-archive-index.json").then(ix=>(ix.thang||[]).map(t=>t.file)).catch(()=>[]);
+  return ds.then(files=>Promise.all(files.filter(f=>/journal-archive-\d{4}-\d{2}\.json$/.test(f))
+    .map(f=>taiJson(DATA_BASE+f.split("/").pop()))));
+}
+let _doc=null;
+taiJson(JOURNAL_URL).then(d=>{_doc=d;return taiArchive(d)}).then(archiveDocs=>{
+  const d=_doc;
+  const all=gopTinHieuBaoCao(d,archiveDocs);
+  const nArc=archiveDocs.reduce((s,a)=>s+((a&&a.tinHieu)||[]).length,0);
   const done=all.filter(t=>t.ketQua&&typeof t.ketQua.netR==="number")
                 .sort((a,b)=>(a.tsVao||0)-(b.tsVao||0));
   const s=stats(done);
   document.getElementById("meta").textContent=
-    `Journal cập nhật ${new Date(d.capNhat).toLocaleString("vi-VN")} · ${all.length} tín hiệu · ${done.length} đã có kết quả net R`;
+    `Journal cập nhật ${new Date(d.capNhat).toLocaleString("vi-VN")} · ${all.length} tín hiệu (store+archive, archive ${nArc}) · ${done.length} đã có kết quả net R`+
+    (d.meta&&d.meta.tinHieuStoreCuBoQua?" · ⚠ thiếu phần store cũ (payload quá lớn)":"");
   document.getElementById("kpi").innerHTML=[
     ["Tổng net R",fmt(s.net)+"R",cls(s.net)],["Tổng gross R",fmt(s.gross)+"R",cls(s.gross)],
     ["Win rate (net)",s.wr.toFixed(1)+"%",""],["Expectancy",fmt(s.exp,3)+"R/lệnh",cls(s.exp)],

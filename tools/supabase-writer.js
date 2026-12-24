@@ -120,8 +120,8 @@ function create({ url, serviceKey }) {
   }
 
   /* ---------- Đọc ---------- */
-  async function readSignals(limit = 300) {
-    return request("GET", `/signals?select=*&order=ts_vao.desc&limit=${limit}`);
+  async function readSignals(limit = 300, opts = {}) {
+    return request("GET", buildReadSignalsPath(limit, opts));
   }
   async function readHeartbeat(tram) {
     const rows = await request(
@@ -307,4 +307,46 @@ function mapBucket(b) {
   };
 }
 
-module.exports = { create, createFromEnv, mapSignal, mapWhale, mapLiquidation, mapBucket };
+/* Dựng URL đọc signals PostgREST — lọc id đã archive ngay tại query (id=not.in.(...)),
+ * tuyệt đối không tải về rồi mới lọc phía client. */
+function formatPostgrestNotIn(ids) {
+  const seen = new Set();
+  const tokens = [];
+  for (const raw of ids || []) {
+    const s = typeof raw === "string" ? raw.trim() : "";
+    if (!s || seen.has(s)) continue;
+    seen.add(s);
+    if (/^[A-Za-z0-9._:-]+$/.test(s)) {
+      tokens.push(s);
+    } else {
+      const escaped = `"${s.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
+      tokens.push(encodeURIComponent(escaped));
+    }
+  }
+  return tokens.length ? `(${tokens.join(",")})` : null;
+}
+
+function buildReadSignalsPath(limit = 300, opts = {}) {
+  const o = opts && typeof opts === "object" ? opts : {};
+  const parts = ["select=*"];
+  if (typeof o.minTsVaoIso === "string" && o.minTsVaoIso.trim()) {
+    parts.push(`ts_vao=gte.${encodeURIComponent(o.minTsVaoIso.trim())}`);
+  }
+  const notIn = formatPostgrestNotIn(o.excludeIds);
+  if (notIn) {
+    parts.push(`id=not.in.${notIn}`);
+  }
+  parts.push("order=ts_vao.desc", `limit=${limit}`);
+  return `/signals?${parts.join("&")}`;
+}
+
+module.exports = {
+  create,
+  createFromEnv,
+  mapSignal,
+  mapWhale,
+  mapLiquidation,
+  mapBucket,
+  formatPostgrestNotIn,
+  buildReadSignalsPath,
+};
