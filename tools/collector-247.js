@@ -383,7 +383,10 @@ async function main() {
     }
     const rec = JOURNAL.ghiNhan(kq);
     if (rec) console.log(`  📝 mới: ${coin} ${rec.side} @${rec.giaVao} điểm ${rec.diem}`);
-    else if (tinHieuThat) console.log(`  📝 [journal] bỏ qua ${coin} ${kq.verdict}: đã có bản ghi cùng coin+hướng trong 6h (hook đã chạy trước đó)`);
+    else if (tinHieuThat && JOURNAL._lyDoCuoi !== "trung_6h") {
+      const lyDo = JOURNAL._lyDoCuoi === "day_300" ? "day_300 — sổ đầy" : JOURNAL._lyDoCuoi;
+      console.log(`  📝 [journal] bỏ qua ${coin} ${kq.verdict}: ${lyDo}`);
+    } else if (tinHieuThat) console.log(`  📝 [journal] bỏ qua ${coin} ${kq.verdict}: trung_6h — đã có bản ghi cùng coin+hướng trong 6h (hook đã chạy trước đó)`);
     // theo dõi setup tốt nhất trong ngày (có plan hợp lệ)
     const p = kq.plan;
     if (p && p.entry > 0 && p.sl > 0 && p.tp1 > 0 && (kq.score || 0) > (bestSetup.diem || -1)) {
@@ -407,7 +410,8 @@ async function main() {
     const soThat = demThat[ngayStr] || 0;
     if (soThat === 0 && bestSetup.kq) {
       giayMoi = JOURNAL.ghiNhanGiay(bestSetup.kq, ngayStr);
-      if (giayMoi) console.log(`  📝 tín hiệu GIẤY (mục tiêu 1/ngày): ${giayMoi.coin} ${giayMoi.side} điểm ${giayMoi.diem}`);
+      if (!giayMoi) console.log(`  📝 [journal] bỏ qua GIẤY ${bestSetup.coin}: ${JOURNAL._lyDoCuoi}`);
+      else console.log(`  📝 tín hiệu GIẤY (mục tiêu 1/ngày): ${giayMoi.coin} ${giayMoi.side} điểm ${giayMoi.diem}`);
     }
     // chẩn đoán: vì sao không có tín hiệu thật
     chanDoan = { ngay: ngayStr, tinHieuThat: soThat, tinHieuGiay: giayMoi ? 1 : 0,
@@ -453,12 +457,15 @@ async function main() {
   luuStore();
   if (KHOA_STORE) { KHOA_STORE.giaiPhong(); KHOA_STORE = null; } // store đã ghi xong → watcher 1' được chạy
   // B-20: ghi payload 1 lần — meta.bytes = cỡ payload chưa có meta (như stat cũ).
+  // Cờ của toàn sổ vẫn đúng khi tín hiệu cuối trùng, không hợp lệ hoặc vòng này không có tín hiệu.
+  const hetBoNho = JOURNAL.hetBoNho();
   payload.meta = {
     bytes: Buffer.byteLength(JSON.stringify(payload), "utf8"),
     storeBytes: dungLuongKhoJournal(),
     phamViThongKe: "toan-store", // A12 (02/12/2026): thongKe tinh tren TOAN store (ds.length ban ghi), khong phai chi 120 ban ghi trong tinHieu
     banGhi: ds.length, gioiHanBoNho: "1MB",
-    hetBoNho: false,
+    hetBoNho,
+    lyDo: ds.length >= JOURNAL._max ? "day_300" : hetBoNho ? "loi_luu" : null,
     chinhSach: "không tự xóa; đầy thì dừng ghi và nhắc user",
     chuThich: "file công khai (nhánh data) + kho server",
   };

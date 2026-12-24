@@ -3,7 +3,7 @@
  * ============================================================ */
 "use strict";
 
-const APP_VERSION = "2.17.8"; // Biểu đồ TA 15m và cảnh báo phiếu lệnh
+const APP_VERSION = "2.17.9"; // Rủi ro sau kẹp khối lượng, kiểm tra điểm và RR, cảnh báo đầy sổ
 const APP_NAME = "Trade.2026";
 const SIRO_VERSION = "1.0.0"; // giữ tương thích ngược với state cũ
 

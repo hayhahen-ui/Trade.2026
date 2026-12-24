@@ -392,12 +392,12 @@ test("Phiếu ngoài Biểu đồ và prefill Advisor giữ hành vi cũ", () =>
   assert.equal(f.banner(), null);
 });
 
-test("Phiên bản 2.17.8 đồng bộ và dist khớp nguồn", () => {
+test("Phiên bản 2.17.9 đồng bộ và dist khớp nguồn", () => {
   const html = read("index.html");
-  assert.equal((html.match(/Trade\.2026 v2\.17\.8/g) || []).length, 2);
-  assert.equal((html.match(/<script defer src="assets\/dist\/[^"]+\.js\?v=2\.17\.8"/g) || []).length, 30);
-  assert.equal((html.match(/\.css\?v=2\.17\.8"/g) || []).length, 2);
-  assert.match(read("assets/js/config.js"), /APP_VERSION = "2\.17\.8"/);
+  assert.equal((html.match(/Trade\.2026 v2\.17\.9/g) || []).length, 2);
+  assert.equal((html.match(/<script defer src="assets\/dist\/[^"]+\.js\?v=2\.17\.9"/g) || []).length, 30);
+  assert.equal((html.match(/\.css\?v=2\.17\.9"/g) || []).length, 2);
+  assert.match(read("assets/js/config.js"), /APP_VERSION = "2\.17\.9"/);
   const r = spawnSync(process.execPath, ["tools/build-dist.js", "--check"], { cwd: root, encoding: "utf8" });
   assert.equal(r.status, 0, r.stdout + r.stderr);
 });
