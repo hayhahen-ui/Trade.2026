@@ -152,11 +152,13 @@ class PaperBot {
     const r = [];
     if (!kq || !kq.side) { r.push("Tín hiệu trung lập"); return r; }
     if (kq.verdict !== "LONG" && kq.verdict !== "SHORT") r.push(`Verdict ${kq.verdict} — chưa đạt chuẩn vào lệnh`);
-    if (kq.score < this.config.minScore) r.push(`Điểm hợp lưu ${kq.score} < ${this.config.minScore}`);
+    if (!Number.isFinite(kq.score)) r.push("Điểm hợp lưu không hợp lệ");
+    else if (kq.score < this.config.minScore) r.push(`Điểm hợp lưu ${kq.score} < ${this.config.minScore}`);
     if (kq.side === "long" && !this.config.allowLong) r.push("LONG đang bị khóa");
     if (kq.side === "short" && !this.config.allowShort) r.push("SHORT đang bị khóa");
     if (!kq.plan) r.push("Chưa dựng được kế hoạch entry/SL/TP");
-    if (kq.plan && kq.plan.rr1 < this.config.minRR) r.push(`RR ${kq.plan.rr1} < tối thiểu 1:${this.config.minRR}`);
+    else if (!Number.isFinite(kq.plan.rr1)) r.push("RR kế hoạch không hợp lệ");
+    else if (kq.plan.rr1 < this.config.minRR) r.push(`RR ${kq.plan.rr1} < tối thiểu 1:${this.config.minRR}`);
     if (this.state.positions.length >= this.config.maxViThe) r.push(`Đã đủ ${this.config.maxViThe} vị thế đồng thời`);
     if (this.state.positions.some(p => p.coin === kq.coin)) r.push(`Đang có vị thế ${kq.coin}`);
     const last = this.state.lastEntryAt[kq.coin];
@@ -251,17 +253,25 @@ class PaperBot {
     const risk = kq.side === "long" ? entry - p.sl : p.sl - entry;
     if (risk <= 0) return;
     const rrThucTe = rrCoDau(kq.side, entry, p.sl, p.tp1);
+    if (!Number.isFinite(rrThucTe)) {
+      this.log(`⏸ ${kq.coin}: RR thực tế không hợp lệ — bỏ qua`, "warn");
+      return;
+    }
     if (rrThucTe < this.config.minRR * 0.8) {
       this.log(`⏸ ${kq.coin}: giá đã chạy xa entry kế hoạch, RR thực tế 1:${rrThucTe.toFixed(2)} — bỏ qua (không FOMO đuổi lệnh)`, "warn");
       return;
     }
-    const riskUsdt = this.state.balance * this.config.riskPct / 100;
+    let riskUsdt = this.state.balance * this.config.riskPct / 100;
+    let riskPctLog = this.config.riskPct + "%";
     let qty = riskUsdt / risk;
     // L-03: trần notional — mặc định = vốn × đòn bẩy (config.notionalMax, 0 đã bỏ);
     // SL rất chặt không được biến thành đòn bẩy khổng lồ.
     const capNotional = this.config.notionalMax > 0 ? this.config.notionalMax : this.state.balance * this.config.donBay;
     if (qty * entry > capNotional) {
       qty = capNotional / entry;
+      // Chốt 1R từ giá khớp và SL gốc. Dời SL về hòa vốn vẫn giữ mẫu số này.
+      riskUsdt = qty * risk;
+      riskPctLog = `${+(riskUsdt / this.state.balance * 100).toPrecision(6)}% hiệu dụng`;
       this.log(`⚠ ${kq.coin}: KL bị trần notional ${fmtUsd(capNotional)} → ${qty.toFixed(4)}`, "warn");
     }
     /* Phiếu lệnh (08/12/2026) — 6 trường bắt buộc, đọc được trên tab Bot:
@@ -287,7 +297,7 @@ class PaperBot {
     // P-02: đăng ký coin vào PriceHub để tick SL/TP về ngay cả khi ngoài watchlist
     if (typeof PRICE_HUB !== "undefined" && PRICE_HUB?.subscribe) PRICE_HUB.subscribe(kq.coin);
     const nguong = this._nguongCatUsd(pos);
-    this.log(`${nguon === "tram" ? "🏛" : "✅"} MỞ ${pos.side.toUpperCase()} ${pos.coin} · đặt ${fmtGia(giaDat)} · khớp live ${fmtGia(entry)} · ${san} x${lev} ${mode} · TP ${fmtGia(pos.tp)} · SL ${fmtGia(pos.sl)} · cắt +${fmtUsd(nguong.lai)}/${fmtUsd(nguong.lo)} · KL ${qty.toFixed(4)} · rủi ro ${fmtUsd(riskUsdt)} (${this.config.riskPct}%) · điểm ${kq.score}${nguon === "tram" ? " · [trạm]" : ""}`, "ok");
+    this.log(`${nguon === "tram" ? "🏛" : "✅"} MỞ ${pos.side.toUpperCase()} ${pos.coin} · đặt ${fmtGia(giaDat)} · khớp live ${fmtGia(entry)} · ${san} x${lev} ${mode} · TP ${fmtGia(pos.tp)} · SL ${fmtGia(pos.sl)} · cắt +${fmtUsd(nguong.lai)}/${fmtUsd(nguong.lo)} · KL ${qty.toFixed(4)} · rủi ro ${fmtUsd(riskUsdt)} (${riskPctLog}) · điểm ${kq.score}${nguon === "tram" ? " · [trạm]" : ""}`, "ok");
     this._save();
     document.dispatchEvent(new CustomEvent("siro:botpos"));
   }

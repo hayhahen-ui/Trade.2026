@@ -219,6 +219,8 @@ async function main() {
       thong_ke: payload.thongKe || null,
       bai_hoc: Array.isArray(payload.baiHoc) ? payload.baiHoc.length : 0,
       ban_ghi: ds.length,
+      hetBoNho: payload.meta?.hetBoNho === true,
+      lyDo: payload.meta?.lyDo ?? null,
       best_setup: bestSetup,
     };
     if (DRY) {

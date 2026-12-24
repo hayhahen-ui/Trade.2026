@@ -17,6 +17,7 @@
 const JOURNAL = {
   _k: "trade2026_signal_journal",
   _max: 300,
+  _lyDoCuoi: null, // Chỉ mô tả lần ghi nhận gần nhất, độc lập với việc chấm lại.
   _hanGio: 0.25, // v2.17.1: cửa sổ đánh giá 1 tín hiệu — futures ngắn: tối đa 15 phút (trước đây 4h)
   _khungNenChamDiem: "1m", // v2.17.1: nến dùng để chấm điểm (trước đây 15m)
   _nenMs: 60e3, // v2.17.1: độ dài 1 nến chấm điểm (1 phút)
@@ -28,18 +29,33 @@ const JOURNAL = {
     try {
       if (ds.length > this._max) { this._hetBoNho = true; return false; }
       localStorage.setItem(this._k, JSON.stringify(ds));
-      this._hetBoNho = false;
+      this._hetBoNho = ds.length >= this._max;
       return true;
     } catch (e) { this._hetBoNho = true; return false; }
   },
   all() { return this._doc(); },
-  hetBoNho() { return !!this._hetBoNho; },
-  xoaHet() { try { localStorage.removeItem(this._k); } catch (e) {} this._hetBoNho = false; },
+  // Tiến trình mới chưa từng gọi _luu, kể cả khi sổ đã đầy từ vòng trước.
+  hetBoNho() { return !!this._hetBoNho || this._doc().length >= this._max; },
+  _them(ds, rec) {
+    if (ds.length >= this._max) {
+      this._lyDoCuoi = "day_300";
+      return null;
+    }
+    ds.push(rec);
+    if (!this._luu(ds)) {
+      this._lyDoCuoi = "loi_luu";
+      return null;
+    }
+    this._lyDoCuoi = null;
+    return rec;
+  },
+  xoaHet() { try { localStorage.removeItem(this._k); } catch (e) {} this._hetBoNho = false; this._lyDoCuoi = null; },
 
   /* Ghi nhận 1 tín hiệu đã xác nhận từ engine (tự động).
    * Chống trùng: cùng coin+hướng trong 6h → bỏ qua (kể cả tín hiệu đã đóng,
    * vì cửa sổ đánh giá 15m khiến tín hiệu đóng nhanh — 02/10/2026 fix v2.17.2). */
   ghiNhan(kq) {
+    this._lyDoCuoi = "khong_hop_le";
     try {
       if (!kq || (kq.verdict !== "LONG" && kq.verdict !== "SHORT")) return null;
       const p = kq.plan;
@@ -50,7 +66,7 @@ const JOURNAL = {
       const ds = this._doc();
       const trung = ds.find(r => r.coin === coin && r.side === side &&
         now - r.tsVao < 6 * 3600e3);
-      if (trung) return null;
+      if (trung) { this._lyDoCuoi = "trung_6h"; return null; }
       const rec = {
         id: `${coin}-${side}-${now}`,
         coin, side, loai: "that", // that = tín hiệu thật (đủ chuẩn vào lệnh)
@@ -78,9 +94,7 @@ const JOURNAL = {
         ketQua: null,
         daDanhGiaDen: 0,
       };
-      ds.push(rec);
-      if (!this._luu(ds)) return null; // đầy bộ nhớ → không ghi, báo null
-      return rec;
+      return this._them(ds, rec);
     } catch (e) { return null; }
   },
 
@@ -91,6 +105,7 @@ const JOURNAL = {
    *   chấm điểm bằng nến thật để vòng Kaizen luôn có dữ liệu học mỗi ngày.
    * - Mỗi ngày tối đa 1 tín hiệu giấy. */
   ghiNhanGiay(kq, ngayStr) {
+    this._lyDoCuoi = "khong_hop_le";
     try {
       if (!kq) return null;
       const p = kq.plan;
@@ -103,7 +118,10 @@ const JOURNAL = {
       const now = Date.now();
       const ds = this._doc();
       // mỗi ngày tối đa 1 tín hiệu giấy
-      if (ngayStr && ds.some(r => r.loai === "giay" && r.ngay === ngayStr)) return null;
+      if (ngayStr && ds.some(r => r.loai === "giay" && r.ngay === ngayStr)) {
+        this._lyDoCuoi = "trung_ngay";
+        return null;
+      }
       const rec = {
         id: `GIAY-${coin}-${side}-${now}`,
         coin, side, loai: "giay", ngay: ngayStr || null,
@@ -133,9 +151,7 @@ const JOURNAL = {
         ketQua: null,
         daDanhGiaDen: 0,
       };
-      ds.push(rec);
-      if (!this._luu(ds)) return null;
-      return rec;
+      return this._them(ds, rec);
     } catch (e) { return null; }
   },
 

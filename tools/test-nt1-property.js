@@ -15,6 +15,7 @@
  * Chạy: node tools/test-nt1-property.js
  * ============================================================================ */
 
+const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
@@ -611,9 +612,8 @@ function testInvariant2() {
   );
 
   // P2.4 — Strict domain invariant trên PaperBot.moLenh bao gồm cả SL chặt kích hoạt capNotional
-  // (assets/js/bot.js:258-266, 282): phát hiện bug thật const riskUsdt không cập nhật theo qty mới!
   const p24Ok = forAll(
-    "P2.4 [assets/js/bot.js:258-266,282] PaperBot.moLenh (toàn miền SL, gồm cả khi cắt trần notionalMax): pos.riskUsdt == |entry - SL| * qty",
+    "P2.4 [assets/js/bot.js] 1R sau kẹp notional và sau dời SL về hòa vốn",
     200,
     (rng) => {
       const side = rng() < 0.5 ? "long" : "short";
@@ -644,25 +644,35 @@ function testInvariant2() {
       );
       const pos = bot.state.positions[0];
       if (!pos) return { ok: false, reason: "moLenh rejected valid signal" };
-      const actual1R = Math.abs(pos.entry - pos.sl) * pos.qty;
-      if (Math.abs(pos.riskUsdt - actual1R) > 1e-5) {
-        return {
-          ok: false,
-          reason: `BUG assets/js/bot.js:258-266,282: qty bị kẹp trần notional nhưng const riskUsdt giữ ${pos.riskUsdt.toFixed(
-            2
-          )} thay vì |entry-SL|*qty = ${actual1R.toFixed(2)} (làm sai mẫu số rQuy ở bot.js:482 & paperbot-station.js:122)`,
-        };
+      const dist = Math.abs(entry - sl);
+      const budget = bot.state.balance * bot.config.riskPct / 100;
+      const capQty = bot.config.notionalMax / entry;
+      const expectedQty = Math.min(budget / dist, capQty);
+      const actual1R = expectedQty * dist;
+      if (pos.slGoc !== sl || !Number.isFinite(pos.riskUsdt) || !Number.isFinite(pos.qty) ||
+          Math.abs(pos.qty - expectedQty) > 1e-8 || Math.abs(pos.riskUsdt - actual1R) > 1e-5) {
+        return { ok: false, reason: `qty=${pos.qty}, riskUsdt=${pos.riskUsdt}, 1R=${actual1R}` };
+      }
+      if (budget / dist > capQty) {
+        const pct = +(actual1R / bot.state.balance * 100).toPrecision(6);
+        if (!bot.state.logs.some(l => l.msg.includes(pct + "% hiệu dụng"))) {
+          return { ok: false, reason: "Log thiếu % rủi ro hiệu dụng" };
+        }
+      }
+      const riskAtEntry = pos.riskUsdt;
+      bot.onTick("BTC", side === "long" ? entry + dist : entry - dist, "REST");
+      if (!pos.beDaDoi || pos.sl !== entry || pos.slGoc !== sl || pos.riskUsdt !== riskAtEntry) {
+        return { ok: false, reason: "Dời SL làm thay đổi 1R" };
+      }
+      bot.onTick("BTC", entry, "REST");
+      const closed = bot.state.history[0];
+      if (!closed || closed.rQuy !== +(closed.pnl / riskAtEntry).toFixed(2)) {
+        return { ok: false, reason: "R khi đóng sai mẫu số" };
       }
       return { ok: true };
     }
   );
-  if (!p24Ok) {
-    recordFinding(
-      "BUG_1R_NOTIONAL_CAP",
-      "assets/js/bot.js:258-266,282",
-      "PaperBot.moLenh kẹp qty = capNotional/entry nhưng KHÔNG cập nhật riskUsdt = qty * risk (khác moLenhTay:338 & datLenhCho:374)."
-    );
-  }
+  if (!p24Ok) recordFinding("BUG_1R_NOTIONAL_CAP", "assets/js/bot.js", "Kiểm tra qty, rủi ro, BE và R khi đóng.");
 }
 
 /* ============================================================================
@@ -1050,49 +1060,52 @@ async function testInvariant4() {
     );
   }
 
-  // P4.4 — Strict isolation floor-gate check trên PaperBot.kiemTraKyLuat (assets/js/bot.js:155, 159)
+  // P4.4 — Cô lập từng trường. Cặp đối chứng phải qua đúng sàn và giữ lý do từ chối cũ.
   const p44Ok = forAll(
-    "P4.4 [assets/js/bot.js:155,159] PaperBot.kiemTraKyLuat (cổng độc lập): score=NaN hoặc rr1=NaN phải bị từ chối",
+    "P4.4 [assets/js/bot.js] score, rr1, RR thực tế phải là số hữu hạn",
     150,
-    (rng, idx) => ({
-      side: rng() < 0.5 ? "long" : "short",
-      scoreIsNaN: idx % 2 === 0,
-      rrIsNaN: idx % 2 === 1,
-    }),
-    ({ side, scoreIsNaN, rrIsNaN }) => {
+    (rng, i) => ({ side: rng() < 0.5 ? "long" : "short", index: i % 6 }),
+    ({ side, index }) => {
       delete app.lsMem.siro_paperbot_v1;
       const bot = app.run("new PaperBot()");
-      bot.config.xacNhanDongTien = false;
-      bot.config.neTin3Sao = false;
-      bot.config.chiKillzone = false;
-      const entry = 1000;
-      const sl = side === "long" ? 980 : 1020;
-      const tp1 = side === "long" ? 1050 : 950;
-      const reasons = bot.kiemTraKyLuat({
-        coin: "BTC",
-        side,
-        verdict: side === "long" ? "LONG" : "SHORT",
-        score: scoreIsNaN ? NaN : 85,
-        plan: { side, entry, sl, tp1, rr1: rrIsNaN ? NaN : 2.5 },
-      });
-      if (reasons.length === 0) {
-        return {
-          ok: false,
-          reason: `BUG assets/js/bot.js:155,159: kiemTraKyLuat dùng phép '< minScore' / '< minRR' nên cho lọt ${
-            scoreIsNaN ? "score=NaN" : "rr1=NaN"
-          } (NaN < ngưỡng === false)`,
-        };
+      const { minScore, minRR } = bot.config;
+      const plan = { entry: 1000, sl: side === "long" ? 980 : 1020,
+        tp1: side === "long" ? 1050 : 950, rr1: minRR };
+      const good = { coin: "BTC", side, verdict: side.toUpperCase(), score: minScore, gia: 1000, plan };
+      if (bot.kiemTraKyLuat(good).length) return { ok: false, reason: "Chặn nhầm đúng sàn" };
+      const lowScore = bot.kiemTraKyLuat({ ...good, score: minScore - 1 });
+      const lowRR = bot.kiemTraKyLuat({ ...good, plan: { ...plan, rr1: minRR - 1 } });
+      if (lowScore[0] !== `Điểm hợp lưu ${minScore - 1} < ${minScore}` ||
+          lowRR[0] !== `RR ${minRR - 1} < tối thiểu 1:${minRR}`) {
+        return { ok: false, reason: "Đổi ngưỡng hoặc lý do từ chối" };
+      }
+      const bad = [NaN, Infinity, -Infinity, undefined, null, "85"][index];
+      if (!bot.kiemTraKyLuat({ ...good, score: bad }).length ||
+          !bot.kiemTraKyLuat({ ...good, plan: { ...plan, rr1: bad } }).length) {
+        return { ok: false, reason: "Lọt score hoặc rr1 không hợp lệ" };
+      }
+      const original = app.sandbox.rrCoDau;
+      try {
+        app.sandbox.rrCoDau = () => bad;
+        bot.moLenh(good);
+        if (bot.state.positions.length || !bot.state.logs[0]?.msg.includes("RR thực tế không hợp lệ")) {
+          return { ok: false, reason: "Không từ chối đúng RR thực tế lỗi" };
+        }
+        app.sandbox.rrCoDau = () => minRR * 0.8 - 0.01;
+        bot.moLenh(good);
+        if (bot.state.positions.length || !bot.state.logs[0]?.msg.includes("không FOMO đuổi lệnh")) {
+          return { ok: false, reason: "Đổi ngưỡng hoặc lý do FOMO" };
+        }
+        app.sandbox.rrCoDau = () => minRR * 0.8;
+        bot.moLenh(good);
+        if (bot.state.positions.length !== 1) return { ok: false, reason: "Chặn nhầm đúng biên FOMO" };
+      } finally {
+        app.sandbox.rrCoDau = original;
       }
       return { ok: true };
     }
   );
-  if (!p44Ok) {
-    recordFinding(
-      "BUG_NAN_LT_GATE",
-      "assets/js/bot.js:155,159",
-      "PaperBot.kiemTraKyLuat viết `if (kq.score < this.config.minScore)` và `if (kq.plan.rr1 < this.config.minRR)` — khi gọi độc lập với score=NaN hoặc rr1=NaN thì phép `<` trả false và cho lọt cổng."
-    );
-  }
+  if (!p44Ok) recordFinding("BUG_NAN_LT_GATE", "assets/js/bot.js", "Kiểm tra điểm, RR kế hoạch và RR thực tế.");
 
   // P4.5 — Xác minh cờ STOP trong toàn repo + kiểm thử cơ chế chặn tuyệt đối (VETO, circuitTripped, và Wave 3 STOP sentinel)
   {
@@ -1360,7 +1373,6 @@ async function testInvariant6() {
   console.log("\n== [I6] Payload 120 là 120 mới nhất + kiểm luật trần 300 (ring-buffer/evict vs từ chối) ==");
   const collectorSrc = readRel("tools/collector-247.js");
   const hasSlice120 = collectorSrc.includes("tinHieu: ds.slice(-120).reverse().map(");
-  const hasHardcodedHetBoNhoFalse = /payload\.meta\s*=\s*\{[\s\S]*?hetBoNho:\s*false/.test(collectorSrc);
   ok(
     hasSlice120,
     "P6.0 [tools/collector-247.js:430] xác nhận biểu thức xuất payload thật: ds.slice(-120).reverse().map(...)"
@@ -1480,69 +1492,45 @@ async function testInvariant6() {
     }
   );
 
-  // P6.3 — Kiểm bất biến vận hành khi chạm trần 300 trong chu trình collector-247:
-  // Sau khi #301 bị từ chối (_hetBoNho = true), bước chấm điểm chamDiemTatCa() (collector-247.js:418)
-  // + đóng gói payload.meta (collector-247.js:456-464) KHÔNG ĐƯỢC xóa mất cờ hetBoNho!
-  {
+  // P6.3 — kiểm cả store, JSON thực của collector và heartbeat station.
+  const name = "P6.3 [journal.js, collector-247.js, station-run.js] sổ đầy qua chấm điểm và khởi động lại";
+  try {
+    const signal = { coin: "BTC", verdict: "LONG", score: 80, phase: "alert_ready",
+      plan: { entry: 100, sl: 95, tp1: 112, rr1: 2.4 } };
     JOURNAL.xoaHet();
     for (let i = 0; i < 300; i++) {
       clock.now = FIXED_NOW_MS + i * 7 * 3600e3;
-      JOURNAL.ghiNhan({
-        coin: "BTC",
-        verdict: "LONG",
-        score: 80,
-        time: clock.now,
-        phase: "alert_ready",
-        plan: { entry: 100, sl: 95, tp1: 112, rr1: 2.4 },
-      });
+      assert.ok(JOURNAL.ghiNhan({ ...signal, time: clock.now }));
     }
-    // Tín hiệu thứ 301 đến -> bị từ chối bởi trần _max = 300
-    const ts301 = FIXED_NOW_MS + 300 * 7 * 3600e3;
-    clock.now = ts301;
-    const rec301 = JOURNAL.ghiNhan({
-      coin: "ETH",
-      verdict: "SHORT",
-      score: 92,
-      time: ts301,
-      phase: "alert_ready",
-      plan: { entry: 3000, sl: 3060, tp1: 2850, rr1: 2.5 },
-    });
-    const hetTruocChamDiem = JOURNAL.hetBoNho();
-
-    // Bước kế tiếp trong collector-247.js:418: chamDiem bản ghi #300 (ds.length === 300 <= _max)
-    const rec300 = JOURNAL.all()[299];
-    const tsEntry300 = rec300.tsVao + 60e3;
+    const rows = JOURNAL.all();
+    assert.equal(JOURNAL.hetBoNho(), true);
+    assert.equal(JOURNAL.ghiNhan({ ...signal, coin: "ETH" }), null);
+    assert.equal(JOURNAL._lyDoCuoi, "day_300");
+    assert.equal(JOURNAL.hetBoNho(), true);
     app.sandbox.fetchKlinesTu = async () => [
-      { openTime: tsEntry300, open: 100, high: 113, low: 99, close: 112 },
+      { openTime: rows[299].tsVao + 60e3, open: 100, high: 113, low: 99, close: 112 },
     ];
-    clock.now = tsEntry300 + 120e3;
-    await JOURNAL.chamDiem(rec300);
-
-    const hetSauChamDiem = JOURNAL.hetBoNho();
-    const pubAfter301 = buildPublicTinHieu(JOURNAL.all());
-    const metaHetBoNhoCollector = hasHardcodedHetBoNhoFalse ? false : hetSauChamDiem;
-
-    const capOperationalHealthy =
-      rec301 === null &&
-      hetTruocChamDiem === true &&
-      hetSauChamDiem === true &&
-      metaHetBoNhoCollector === true;
-
-    ok(
-      capOperationalHealthy,
-      "P6.3 [assets/js/journal.js:29-31,180 & tools/collector-247.js:384-386,418,461] khi chạm trần 300 bản ghi: cờ hetBoNho phải được bảo toàn qua chamDiemTatCa() và báo lên payload.meta.hetBoNho",
-      `BUG: rec301=${rec301}, hetBoNho_sau_ghiNhan=${hetTruocChamDiem}, hetBoNho_sau_chamDiem=${hetSauChamDiem} (bị xóa về false do ds.length=300<=300), collector payload.meta.hetBoNho hardcoded=${
-        hasHardcodedHetBoNhoFalse ? "false" : "dynamic"
-      }, newest_in_payload=${pubAfter301[0].tsVao} (đóng băng vĩnh viễn ở #300, mất tín hiệu #301 ETH ts=${ts301} không cảnh báo STORAGE_FULL vì ~300 bản ghi mới ~300KB < 1MB)`
-    );
-
-    if (!capOperationalHealthy) {
-      recordFinding(
-        "BUG_CAP300_SILENT_FREEZE",
-        "assets/js/journal.js:29-31,180 & tools/collector-247.js:217,364,386,418,430,461",
-        "Trần _max=300 là TỪ CHỐI GHI (không evict), nhưng gây 3 lỗi nối tiếp: (1) chamDiem() ghi lại mảng 300 phần tử reset _hetBoNho=false và collector-247.js:461 hardcode meta.hetBoNho=false trong khi store ~300KB < 1MB nên không bao giờ phát cảnh báo STORAGE_FULL; (2) collector-247.js:386 log nhầm mọi tín hiệu #301+ thành 'trùng 6h'; (3) payload.tinHieu (120 bản ghi) đóng băng vĩnh viễn ở #181..#300 trong khi hook botTram.sauTinHieu (dòng 364) vẫn tiếp tục mở lệnh paper mới."
-      );
-    }
+    clock.now += 180e3;
+    await JOURNAL.chamDiem(rows[299]);
+    assert.equal(JOURNAL.all()[299].trangThai, "thang");
+    assert.equal(JOURNAL.hetBoNho(), true);
+    assert.equal(JOURNAL.ghiNhan(signal), null);
+    assert.equal(JOURNAL._lyDoCuoi, "trung_6h");
+    assert.equal(JOURNAL.ghiNhanGiay(signal, "fixture"), null);
+    assert.equal(JOURNAL._lyDoCuoi, "day_300");
+    assert.equal(JOURNAL.ghiNhan(null), null);
+    assert.equal(JOURNAL._lyDoCuoi, "khong_hop_le");
+    assert.equal(JOURNAL._luu([...rows, signal]), false);
+    assert.equal(JOURNAL.all().length, 300);
+    assert.equal(JOURNAL.hetBoNho(), true);
+    assert.equal(JOURNAL._luu(rows.slice(0, 10)), true);
+    assert.equal(JOURNAL.hetBoNho(), false);
+    assert.ok(JOURNAL.ghiNhan(signal));
+    assert.equal(JOURNAL._lyDoCuoi, null);
+    await require("./test-nt1-collector.js")(rows, clock.now);
+    ok(true, name);
+  } catch (err) {
+    ok(false, name, err.stack);
   }
 }
 
