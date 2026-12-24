@@ -27,6 +27,9 @@ const { spawnSync } = require("child_process");
 
 const writer = require("./supabase-writer.js");
 const { docKhoFlow } = require("./flow-store");
+/* NT1 Wave 2e: archive cuốn chiếu journal — module riêng, không đụng collector-247.js.
+ * Thứ tự cố định mỗi vòng: seed → archive+verify → trim → scan → score → push. */
+const journalArchive = require("./journal-archive.js");
 
 const ROOT = path.join(__dirname, "..");
 const DATA_DIR = path.join(ROOT, "data");
@@ -114,30 +117,63 @@ function readJsonFile(p, fallback) {
   }
 }
 
-async function main() {
+async function main(opts = {}) {
+  opts = opts && typeof opts === "object" ? opts : {};
   const batDau = Date.now();
+  const phases = [];
+  const emitPhase = (pha, chiTiet) => {
+    phases.push(pha);
+    console.log(`[station-run] pha: ${pha}`);
+    if (typeof opts.onPhase === "function") opts.onPhase(pha, chiTiet);
+  };
   console.log(`[station-run] bắt đầu ${new Date().toISOString()}${DRY ? " (DRY_RUN — không ghi Supabase)" : ""}`);
   const w = writer.createFromEnv();
   fs.mkdirSync(DATA_DIR, { recursive: true });
 
-  /* ---------- 1. Nạp state journal từ Supabase ---------- */
+  /* ---------- 1. seed: nạp state journal từ Supabase ---------- */
+  let hbCollector = null;
+  try {
+    hbCollector = await w.readHeartbeat("collector-247");
+  } catch (e) {
+    console.log(`[station-run] ⚠ không nạp được heartbeat collector/best-setup (${e.message.slice(0, 100)})`);
+  }
+  /* Wave 2e: kéo archive từ nhánh data về trước, lọc id đã archive NGAY TẠI QUERY
+   * PostgREST (id=not.in.(...) / ts_vao=gte...) — không tải về rồi lọc phía client. */
+  let boLoc = { excludeIds: [], minTsVaoIso: null };
+  let syncArc;
+  try {
+    syncArc = await journalArchive.dongBoArchiveTuSink({
+      root: ROOT, dataDir: DATA_DIR, durableSink: opts.durableSink, log: (s) => console.log(s),
+    });
+  } catch (e) {
+    syncArc = { ok: false, lyDo: String((e && e.message) || e).slice(0, 160) };
+  }
+  if (syncArc && syncArc.ok) {
+    boLoc = journalArchive.taoBoLocReseed(syncArc.archiveState);
+    if (boLoc.excludeIds.length || boLoc.minTsVaoIso) {
+      console.log(`[station-run] re-seed lọc tại query: loại ${boLoc.excludeIds.length} id đã archive${boLoc.minTsVaoIso ? ` + ts_vao>=${boLoc.minTsVaoIso}` : ""}`);
+    }
+  } else {
+    const daArchive = +(hbCollector && hbCollector.meta && hbCollector.meta.ban_ghi_archive) || 0;
+    const lyDoSync = (syncArc && syncArc.lyDo) || "không rõ";
+    if (daArchive > 0) {
+      throw new Error(`[station-run] không đồng bộ được archive (${lyDoSync}) trong khi heartbeat báo ${daArchive} bản ghi đã archive — dừng, không nạp lại id đã archive`);
+    }
+    console.log(`[station-run] ⚠ không đồng bộ được archive (${lyDoSync}) — chưa từng archive nên seed không lọc`);
+  }
   let records = [];
   try {
-    const rows = await w.readSignals(300);
+    const coLoc = boLoc.excludeIds.length > 0 || Boolean(boLoc.minTsVaoIso);
+    const rows = coLoc ? await w.readSignals(300, boLoc) : await w.readSignals(300);
     records = (rows || []).map(rowToRecord).filter(Boolean).reverse(); // mới nhất trước -> xếp lại cũ trước
     console.log(`[station-run] nạp journal từ Supabase: ${records.length} bản ghi`);
   } catch (e) {
     console.log(`[station-run] ⚠ không nạp được journal (${e.message.slice(0, 120)}) — chạy với journal rỗng`);
   }
   const store = { [JOURNAL_KEY]: JSON.stringify(records) };
-  try {
-    const hb = await w.readHeartbeat("collector-247");
-    if (hb && hb.meta && hb.meta.best_setup) {
-      store[BEST_KEY] = JSON.stringify(hb.meta.best_setup);
-      console.log("[station-run] nạp best-setup của ngày từ heartbeat");
-    }
-  } catch (e) {
-    console.log(`[station-run] ⚠ không nạp được best-setup (${e.message.slice(0, 100)})`);
+  if (hbCollector && hbCollector.meta && hbCollector.meta.best_setup) {
+    store[BEST_KEY] = JSON.stringify(hbCollector.meta.best_setup);
+    console.log("[station-run] nạp best-setup của ngày từ heartbeat");
   }
   /* Bot paper trạm (08/12/2026): khôi phục vị thế/equity/lịch sử của vòng trước. */
   try {
@@ -173,8 +209,27 @@ async function main() {
     console.log(`[station-run] ⚠ không nạp được con trỏ flow (${e.message.slice(0, 100)}) — quét lại 100 lệnh/coin`);
   }
   fs.writeFileSync(FLOW_STORE, JSON.stringify({ last, whales: [], liqs: [] }));
+  emitPhase("seed", { banGhi: records.length });
 
-  /* ---------- 3. Chạy flow-collector gốc (TRƯỚC collector: kho có dòng tiền) ---------- */
+  /* ---------- 2b. archive+verify → trim (Wave 2e) ----------
+   * Chỉ khi store >= 280; loại dang_theo_doi; chỉ trim sau khi durable sink (nhánh data)
+   * commit + verify thành công. Lỗi bất kỳ → giữ nguyên store, vẫn chạy vòng quét. */
+  let kqArchive = null;
+  try {
+    kqArchive = await journalArchive.chayArchiveCuonChieu({
+      root: ROOT, dataDir: DATA_DIR, storePath: JOURNAL_STORE, dryRun: DRY,
+      durableSink: opts.durableSink, now: opts.now, log: (s) => console.log(s),
+      onStep: (s, d) => emitPhase(s, d),
+    });
+  } catch (e) {
+    kqArchive = { ok: false, archived: false, lyDo: String((e && e.message) || e).slice(0, 160) };
+  }
+  if (kqArchive && !kqArchive.ok) {
+    console.log(`[station-run] ⚠ archive cuốn chiếu không hoàn tất (${kqArchive.lyDo}) — store giữ nguyên, vẫn quét`);
+  }
+
+  /* ---------- 3. scan: chạy flow-collector gốc (TRƯỚC collector: kho có dòng tiền) ---------- */
+  emitPhase("scan");
   /* 10/12/2026 — collector chấm với kho flow đọc tươi từ đĩa (collector-247.js
    * gọi napLiqFeed). Trước đây collector chạy trước nên luôn thấy kho rỗng
    * (điểm flow 0). Flow lỗi/đầy kho chỉ cảnh báo: không fail vòng 15 phút. */
@@ -192,7 +247,18 @@ async function main() {
   /* ---------- 4. Chạy collector gốc ---------- */
   runNode("tools/collector-247.js");
 
-  /* ---------- 5. Đẩy journal lên Supabase ---------- */
+  /* ---------- 4b. score: báo cáo gộp store + archive (không đổi ngưỡng/verdict) ---------- */
+  emitPhase("score");
+  try {
+    journalArchive.capNhatPayloadBaoCaoGop({
+      root: ROOT, dataDir: DATA_DIR, storePath: JOURNAL_STORE, payloadPath: JOURNAL_PAYLOAD,
+    });
+  } catch (e) {
+    console.log(`[station-run] ⚠ không gộp được báo cáo store+archive (${String(e.message || e).slice(0, 120)}) — giữ payload của collector`);
+  }
+
+  /* ---------- 5. push: đẩy journal lên Supabase ---------- */
+  emitPhase("push");
   const storeAfter = readJsonFile(JOURNAL_STORE, {});
   let ds = [];
   try {
@@ -218,7 +284,11 @@ async function main() {
       vong_quet: payload.vongQuet || [],
       thong_ke: payload.thongKe || null,
       bai_hoc: Array.isArray(payload.baiHoc) ? payload.baiHoc.length : 0,
-      ban_ghi: ds.length,
+      ban_ghi: payload.meta?.banGhi ?? ds.length, // Wave 2e: tổng store + archive (khử trùng id)
+      ban_ghi_store: ds.length,
+      ban_ghi_archive: payload.meta?.banGhiArchive ?? 0,
+      archive_files: Array.isArray(payload.meta?.archiveFiles) ? payload.meta.archiveFiles : [],
+      archive_vong: kqArchive ? { ok: kqArchive.ok === true, archived: kqArchive.archived === true, so: kqArchive.archivedCount || 0, lyDo: kqArchive.lyDo ?? null } : null,
       hetBoNho: payload.meta?.hetBoNho === true,
       lyDo: payload.meta?.lyDo ?? null,
       best_setup: bestSetup,
@@ -304,6 +374,7 @@ async function main() {
     });
   }
   console.log(`[station-run] xong trong ${((Date.now() - batDau) / 1000).toFixed(0)}s`);
+  return { phases, archive: kqArchive };
 }
 
 /* 10/12/2026 (P1): rowToRecord xuất ra để test-p1-flow-coverage.js kiểm tra
@@ -314,4 +385,4 @@ if (require.main === module) {
     process.exit(1);
   });
 }
-module.exports = { rowToRecord };
+module.exports = { rowToRecord, main };

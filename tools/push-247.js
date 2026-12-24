@@ -8,9 +8,17 @@ const { execFileSync } = require("child_process");
 const ROOT = path.join(__dirname, "..");
 const STAMP = path.join(ROOT, "data", ".journal-247-push.txt");
 const FILES = ["data/journal-247.json", "data/flow-247.json", "data/flow-history-12h.json", "data/flow-history-12h-delta.json", "data/paper-bot.json"]; // H9: đẩy cả delta 12h + bot paper trạm
+/* NT1 Wave 2e: kèm file archive cuốn chiếu nếu có (journal-archive.js đã commit ngay
+ * lên nhánh data, bypass cổng 1 giờ; đây chỉ là đẩy lại idempotent cùng nội dung). */
+const ARCHIVE_RE = /^journal-archive-(\d{4}-\d{2}|index)\.json$/;
+function danhSachFile() {
+  let arc = [];
+  try { arc = fs.readdirSync(path.join(ROOT, "data")).filter((n) => ARCHIVE_RE.test(n)).sort().map((n) => `data/${n}`); } catch {}
+  return [...FILES, ...arc];
+}
 
 function main() {
-  const co = FILES.filter((f) => fs.existsSync(path.join(ROOT, f)));
+  const co = danhSachFile().filter((f) => fs.existsSync(path.join(ROOT, f)));
   if (!co.length) { console.log("[push-247] chưa có dữ liệu, bỏ qua"); return; }
   let last = 0;
   try { last = +fs.readFileSync(STAMP, "utf8") || 0; } catch {}
