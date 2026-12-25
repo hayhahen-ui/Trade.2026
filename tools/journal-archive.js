@@ -1435,6 +1435,7 @@ if (require.main === module) {
 }
 
 module.exports = {
+  ghiFileAtomic,
   JOURNAL_KEY,
   ARCHIVE_TRIGGER,
   ARCHIVE_BATCH,
