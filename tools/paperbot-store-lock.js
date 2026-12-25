@@ -41,6 +41,9 @@ function tuoiKhoa(lockPath, cu, now) {
  * ok=false nghĩa là lượt này phải bỏ (không ném lỗi).
  */
 function layKhoa({ lockPath = LOCK_PATH, staleMs = STALE_MS, pid = process.pid, now = Date.now(), viec = "" } = {}) {
+  // Chỉ tiến trình CLI của collector giữ khóa xuyên suốt các bước gọi API.
+  const collector = viec === "collector-247" && require.main?.filename === path.join(__dirname, "collector-247.js");
+  const io = collector ? require("./collector-io") : null;
   const tao = () => fs.writeFileSync(lockPath, JSON.stringify({ pid, ts: now, viec }), { flag: "wx" });
 
   try {
@@ -71,6 +74,7 @@ function layKhoa({ lockPath = LOCK_PATH, staleMs = STALE_MS, pid = process.pid, 
     return !!(hienTai && Number(hienTai.pid) === Number(pid));
   }
 
+  const ketThuc = io?.gioiHanMang();
   return {
     ok: true,
     lyDo: "",
@@ -78,6 +82,7 @@ function layKhoa({ lockPath = LOCK_PATH, staleMs = STALE_MS, pid = process.pid, 
     pid,
     giaiPhong() {
       try { if (conCuaMinh()) fs.unlinkSync(lockPath); } catch (e) { /* mất khóa rồi — bỏ qua */ }
+      if (ketThuc) ketThuc();
     },
     lamMoi(ts = Date.now()) {
       try {

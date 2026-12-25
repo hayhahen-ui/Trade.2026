@@ -14,3 +14,5 @@ data/news2-state.json
 data/exception-news.jsonl
 data/drift-2h.json
 data/.paperbot-store.lock
+data/.browser-bridge-http.json*
+data/.journal-247-push.*
